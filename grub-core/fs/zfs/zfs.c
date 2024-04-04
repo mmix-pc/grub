@@ -227,6 +227,10 @@ struct subvolume
     grub_uint64_t txg;
     grub_uint64_t algo;
   } *keyring;
+
+  struct grub_zfs_datto_key key_datto;
+
+  int is_datto_encrypted;
 };
 
 struct grub_zfs_data
@@ -265,16 +269,19 @@ struct grub_zfs_dir_ctx
   struct grub_zfs_data *data;
 };
 
-grub_err_t (*grub_zfs_decrypt) (grub_crypto_cipher_handle_t cipher,
-				grub_uint64_t algo,
-				const void *nonce,
-				char *buf, grub_size_t size,
-				const grub_uint32_t *expected_mac,
-				grub_zfs_endian_t endian) = NULL;
-grub_crypto_cipher_handle_t (*grub_zfs_load_key) (const struct grub_zfs_key *key,
-						  grub_size_t keysize,
-						  grub_uint64_t salt,
-						  grub_uint64_t algo) = NULL;
+struct grub_zfs_decryptor *grub_zfs_decrypt = NULL;
+
+struct grub_zfs_crypt_datto_data
+{
+  grub_uint8_t *iv;
+  grub_size_t ivlen;
+  grub_uint8_t *mac;
+  grub_size_t maclen;
+  grub_uint8_t *master;
+  grub_size_t masterlen;
+  grub_uint8_t *hmac;
+  grub_size_t hmaclen;
+};
 /*
  * List of pool features that the grub implementation of ZFS supports for
  * read. Note that features that are only required for write do not need
@@ -292,8 +299,8 @@ static const char *spa_feature_names[] = {
   "org.freebsd:zstd_compress",
   "com.datto:bookmark_v2",
   "com.delphix:bookmark_written",
-  /* Not used by the MOS, checked per dataset.  */
   "com.datto:encryption",
+  /* Not used by the MOS, checked per dataset.  */
   "org.zfsonlinux:large_dnode",
   NULL
 };
@@ -405,6 +412,47 @@ static decomp_entry_t decomp_table[ZIO_COMPRESS_FUNCTIONS] = {
 
 static grub_err_t zio_read_data (const blkptr_t * bp,
 				 void *buf, struct grub_zfs_data *data);
+
+static int
+fill_crypt_datto_data (const void *name,
+		    grub_size_t namelen __attribute__ ((unused)),
+		    const void *val_in,
+		    grub_size_t nelem,
+		    grub_size_t elemsize,
+		    void *data_in)
+{
+  struct grub_zfs_crypt_datto_data *data = data_in;
+  if (grub_strcmp(name, "DSL_CRYPTO_IV") == 0 && elemsize == 1)
+    {
+      data->ivlen = nelem;
+      data->iv = grub_malloc(nelem);
+      if (data->iv)
+	grub_memcpy(data->iv, val_in, nelem);
+    }
+  else if (grub_strcmp(name, "DSL_CRYPTO_MAC") == 0 && elemsize == 1)
+    {
+      data->maclen = nelem;
+      data->mac = grub_malloc(nelem);
+      if (data->mac)
+	grub_memcpy(data->mac, val_in, nelem);
+    }
+  else if (grub_strcmp(name, "DSL_CRYPTO_MASTER_KEY_1") == 0 && elemsize == 1)
+    {
+      data->masterlen = nelem;
+      data->master = grub_malloc(nelem);
+      if (data->master)
+	grub_memcpy(data->master, val_in, nelem);
+    }
+  else if (grub_strcmp(name, "DSL_CRYPTO_HMAC_KEY_1") == 0 && elemsize == 1)
+    {
+      data->hmaclen = nelem;
+      data->hmac = grub_malloc(nelem);
+      if (data->hmac)
+	grub_memcpy(data->hmac, val_in, nelem);
+    }
+
+  return 0;
+}
 
 /*
  * Our own version of log2().  Same thing as highbit()-1.
@@ -696,7 +744,7 @@ grub_zfs_byteswap_type(void *buf, grub_size_t len, grub_uint8_t type)
 static grub_err_t
 zio_checksum_verify (zio_cksum_t zc, grub_uint32_t checksum,
 		     grub_zfs_endian_t endian,
-		     char *buf, grub_size_t size)
+		     char *buf, grub_size_t size, int datto_crypt)
 {
   zio_eck_t *zec = (zio_eck_t *) (buf + size) - 1;
   zio_checksum_info_t *ci = &zio_checksum_table[checksum];
@@ -721,6 +769,12 @@ zio_checksum_verify (zio_cksum_t zc, grub_uint32_t checksum,
     ci->ci_func (buf, size, endian, &actual_cksum);
 
   int cksumlen = checksum != ZIO_CHECKSUM_SHA256_MAC ? 32 : 20;
+  if (datto_crypt)
+    {
+      actual_cksum.zc_word[0] ^= actual_cksum.zc_word[2];
+      actual_cksum.zc_word[1] ^= actual_cksum.zc_word[3];
+      cksumlen = 16;
+    }
 
   if (ci->ci_eck && !GRUB_ZFS_IS_NATIVE_BYTEORDER(endian))
     grub_zfs_byteswap_checksum(&actual_cksum);
@@ -802,7 +856,7 @@ uberblock_verify (uberblock_phys_t * ub, grub_uint64_t offset,
 
   zc.zc_word[0] = grub_cpu_to_zfs64 (offset, endian);
   err = zio_checksum_verify (zc, ZIO_CHECKSUM_LABEL, endian,
-			     (char *) ub, s);
+			     (char *) ub, s, 0);
 
   return err;
 }
@@ -1275,7 +1329,7 @@ check_pool_label (struct grub_zfs_data *data,
   /* Now check the integrity of the vdev_phys_t structure though checksum.  */
   ZIO_SET_CHECKSUM(&emptycksum, grub_cpu_to_zfs64(diskdesc->vdev_phys_sector << 9, endian), 0, 0, 0);
   err = zio_checksum_verify (emptycksum, ZIO_CHECKSUM_LABEL, endian,
-			     nvlist, VDEV_PHYS_SIZE);
+			     nvlist, VDEV_PHYS_SIZE, 0);
   if (err) {
     grub_free (nvlist);
     return err;
@@ -2025,7 +2079,7 @@ zio_read_gang (const blkptr_t * bp, const dva_t * dva, void *buf,
   ZIO_SET_CHECKSUM (&zc, DVA_GET_VDEV (dva),
 		    DVA_GET_OFFSET (dva), bp->blk_birth, 0);
   err = zio_checksum_verify (zc, ZIO_CHECKSUM_GANG_HEADER, BP_GET_BYTEORDER(bp),
-			     (char *) zio_gb, SPA_GANGBLOCKSIZE);
+			     (char *) zio_gb, SPA_GANGBLOCKSIZE, 0);
   if (err)
     {
       grub_free (zio_gb);
@@ -2119,6 +2173,57 @@ decode_embedded_bp_compressed(const blkptr_t *bp, void *buf)
   return GRUB_ERR_NONE;
 }
 
+static int
+datto_is_encrypted_type(grub_uint8_t dn_type)
+{
+  /* New structred types.  */
+  if (dn_type & 0x80)
+    return !!(dn_type & 0x20);
+  switch(dn_type) {
+  case DMU_OT_NONE ... DMU_OT_SPACE_MAP:
+  case DMU_OT_OBJSET ... DMU_OT_ZNODE:
+  case DMU_OT_MASTER_NODE:
+  case DMU_OT_ZVOL_PROP:
+  case DMU_OT_ZAP_OTHER ... DMU_OT_DSL_PERMS:
+  case DMU_OT_FUID_SIZE ... DMU_OT_SCRUB_QUEUE:
+  case DMU_OT_USERREFS ... DMU_OT_DDT_STATS:
+    return 0;
+  default:
+    return 1;
+  }
+}
+
+static void
+add_blkptr_to_aad (char *aad, grub_size_t *aad_offset, blkptr_t bp, grub_zfs_endian_t endian, int preswapped)
+{
+  if (!preswapped && !GRUB_ZFS_IS_NATIVE_BYTEORDER(endian))
+    grub_zfs_byteswap_blkptr(&bp);
+  
+  grub_uint64_t blk_prop = BP_IS_HOLE(&bp) ? 0 : bp.blk_prop;
+
+  if (BP_GET_LEVEL(&bp) != 0) {
+    blk_prop &= ~0x8000007fffff0000ULL;
+  }
+
+  blk_prop &= ~0x4000ff0000000000ULL;
+
+  grub_set_unaligned64(&aad[*aad_offset], grub_cpu_to_le64(blk_prop));
+  *aad_offset += 8;
+
+  if (!GRUB_ZFS_IS_NATIVE_BYTEORDER(endian))
+    {
+      grub_set_unaligned64(&aad[*aad_offset], grub_swap_bytes64(bp.blk_cksum.zc_word[2]));
+      grub_set_unaligned64(&aad[*aad_offset+8], grub_swap_bytes64(bp.blk_cksum.zc_word[3]));
+    }
+  else
+      grub_memcpy(&aad[*aad_offset], &bp.blk_cksum.zc_word[2], 16);
+      
+  *aad_offset += 16;
+
+  grub_memset(&aad[*aad_offset], 0, 8);
+  *aad_offset += 8;
+}
+
 /*
  * Read in a block of data, verify its checksum, decompress if needed,
  * and put the uncompressed data in buf.
@@ -2128,28 +2233,43 @@ zio_read (const blkptr_t *bp, void **buf,
 	  grub_size_t *size, struct grub_zfs_data *data)
 {
   grub_size_t lsize, psize;
-  unsigned int comp, encrypted;
+  unsigned int comp;
   char *compbuf = NULL;
   grub_err_t err;
   zio_cksum_t zc = bp->blk_cksum;
   grub_uint32_t checksum;
+  int datto_encrypted = 0, datto_authenticated = 0, datto_dnode_encryption = 0, oracle_encrypted = 0;
 
   *buf = NULL;
 
   checksum = BP_GET_CHECKSUM(bp);
   comp = BP_GET_COMPRESS(bp);
-  encrypted = BP_GET_PROP_BIT_61(bp);
-  if (data->pool_version >= SPA_VERSION_FEATURES)
+  if (BP_GET_PROP_BIT_61(bp))
     {
-      grub_uint64_t prop = bp->blk_prop;
-
-      /* OpenZFS crypt bit: only level 0 objset blocks are plaintext.  */
-      if (((prop >> 61) & 1)
-	  && (((prop >> 56) & 0x1f) != 0
-	      || ((prop >> 48) & 0xff) != DMU_OT_OBJSET))
-	return grub_error (GRUB_ERR_ACCESS_DENIED,
-			   N_("encrypted datasets are not supported"));
-      encrypted = 0;
+      if (data->subvol.is_datto_encrypted)
+	{
+	  grub_uint8_t type = BP_GET_TYPE(bp);
+	  if (BP_GET_LEVEL(bp) > 0)
+	    datto_authenticated = 1;
+	  else if (type == DMU_OT_DNODE)
+	    {
+	      datto_encrypted = 1;
+	      datto_authenticated = 0;
+	      datto_dnode_encryption = 1;
+	    }
+	  else if (type == DMU_OT_OBJSET)
+	    {
+	      /* Objset uses inner hmacs that we don't suport yet.
+		 Normal checksum is unaffected . */
+	    }
+	  else
+	    {
+	      datto_encrypted = datto_is_encrypted_type(type);
+	      datto_authenticated = !datto_encrypted;
+	    }
+	}
+      else
+	  oracle_encrypted = 1;
     }
   if (BP_IS_EMBEDDED(bp))
     {
@@ -2204,10 +2324,11 @@ zio_read (const blkptr_t *bp, void **buf,
       return err;
     }
 
-  if (!BP_IS_EMBEDDED(bp))
+  if (!BP_IS_EMBEDDED(bp) && !datto_encrypted)
     {
       err = zio_checksum_verify (zc, checksum, BP_GET_BYTEORDER(bp),
-			         compbuf, psize);
+			         compbuf, psize,
+				 datto_authenticated);
       if (err)
         {
           grub_dprintf ("zfs", "incorrect checksum\n");
@@ -2217,48 +2338,190 @@ zio_read (const blkptr_t *bp, void **buf,
         }
     }
 
-  if (encrypted)
+  if (!BP_IS_EMBEDDED(bp) && datto_authenticated && data->subvol.key_datto.hmac_key && BP_GET_LEVEL(bp) == 0)
     {
-      if (!grub_zfs_decrypt)
-	err = grub_error (GRUB_ERR_BAD_FS,
-			  N_("module `%s' isn't loaded"),
-			  "zfscrypt");
-      else
+      grub_uint64_t hmac[8];
+      gcry_error_t err_gcry;
+      err_gcry = grub_crypto_hmac_buffer (GRUB_MD_SHA512,
+					  data->subvol.key_datto.hmac_key, 64,
+					  compbuf, psize,
+					  hmac);
+      if (err_gcry)
 	{
-	  unsigned i, besti = 0;
-	  grub_uint64_t bestval = 0;
-	  for (i = 0; i < data->subvol.nkeys; i++)
-	    if (data->subvol.keyring[i].txg <= bp->blk_birth
-		&& data->subvol.keyring[i].txg > bestval)
-	      {
-		besti = i;
-		bestval = data->subvol.keyring[i].txg;
-	      }
-	  if (bestval == 0)
-	    {
-	      grub_free (compbuf);
-	      *buf = NULL;
-	      grub_dprintf ("zfs", "no key for txg %" PRIxGRUB_UINT64_T "\n",
-			    bp->blk_birth);
-	      return grub_error (GRUB_ERR_BAD_FS, "no key found in keychain");
-	    }
-	  grub_dprintf ("zfs", "using key %u (%" PRIxGRUB_UINT64_T
-			", %p) for txg %" PRIxGRUB_UINT64_T "\n",
-			besti, data->subvol.keyring[besti].txg,
-			data->subvol.keyring[besti].cipher,
-			bp->blk_birth);
-	  err = grub_zfs_decrypt (data->subvol.keyring[besti].cipher,
-				  data->subvol.keyring[besti].algo,
-				  &(bp)->blk_dva[2],
-				  compbuf, psize, zc.zc_mac,
-				  BP_GET_BYTEORDER(bp));
+	  grub_free (compbuf);
+          *buf = NULL;
+	  return grub_crypto_gcry_error (err_gcry);
 	}
-      if (err)
+
+      if (!GRUB_ZFS_IS_NATIVE_BYTEORDER(BP_GET_BYTEORDER(bp)))
+	{
+	  grub_zfs_byteswap_u64(&hmac[0]);
+	  grub_zfs_byteswap_u64(&hmac[1]);
+	}      
+
+      if (grub_crypto_memcmp(&zc.zc_word[2], hmac, 8) != 0)
+	{
+	  grub_free (compbuf);
+          *buf = NULL;
+	  grub_dprintf ("zfs", "actual hmac "
+			"%016llx %016llx %016llx %016llx %016llx %016llx %016llx %016llx \n",
+			(unsigned long long) hmac[0],
+			(unsigned long long) hmac[1],
+			(unsigned long long) hmac[2],
+			(unsigned long long) hmac[3],
+			(unsigned long long) hmac[4],
+			(unsigned long long) hmac[5],
+			(unsigned long long) hmac[6],
+			(unsigned long long) hmac[7]);
+	  grub_dprintf ("zfs", "expected hmac %016llx %016llx %016llx %016llx\n",
+			(unsigned long long) zc.zc_word[0],
+			(unsigned long long) zc.zc_word[1],
+			(unsigned long long) zc.zc_word[2],
+			(unsigned long long) zc.zc_word[3]);
+	  return grub_error (GRUB_ERR_BAD_FS, N_("HMAC verification failed"));
+	}
+    }
+
+  if (datto_dnode_encryption && (!grub_zfs_decrypt || !data->subvol.key_datto.master_key))
+    {
+      grub_dprintf("zfs", "Skipping decrypt of bonus because of missing zfscrypt module or key\n");
+      datto_encrypted = 0;
+      datto_dnode_encryption = 0;
+    }
+  if ((oracle_encrypted || datto_encrypted) && !grub_zfs_decrypt)
+    err = grub_error (GRUB_ERR_BAD_FS,
+		      N_("module `%s' isn't loaded"),
+		      "zfscrypt");
+  else if (datto_encrypted)
+    {
+      grub_uint32_t iv[3];
+
+      if (!data->subvol.key_datto.master_key)
 	{
 	  grub_free (compbuf);
 	  *buf = NULL;
-	  return err;
+	  grub_dprintf ("zfs", "no key for txg %" PRIxGRUB_UINT64_T "\n",
+			bp->blk_birth);
+	  return grub_error (GRUB_ERR_BAD_FS, "no key found in keychain");
 	}
+
+      grub_set_unaligned64(iv, grub_cpu_to_zfs64((bp)->blk_dva[2].dva_word[1], BP_GET_BYTEORDER(bp)));
+      iv[2] = grub_cpu_to_zfs32((bp)->blk_fill >> 32, BP_GET_BYTEORDER(bp));
+
+      if (datto_dnode_encryption)
+	{
+	  grub_size_t offset = 0, crypt_offset = 0, aad_offset = 0;
+	  char *crypt = grub_malloc(psize), *aad = grub_malloc(psize);
+	  grub_zfs_endian_t endian = BP_GET_BYTEORDER(bp);
+	  if (!crypt || !aad)
+	    {
+	      grub_free (compbuf);
+	      grub_free (crypt);
+	      grub_free (aad);
+	      *buf = NULL;
+	      return grub_errno;
+	    }
+	  for (offset = 0; offset + sizeof (dnode_phys_t) <= psize; offset += sizeof(dnode_phys_t))
+	    {
+	      dnode_phys_t *dnp = (dnode_phys_t *) (void *) (compbuf + offset);
+	      dnode_phys_t *dno = (dnode_phys_t *) (void *) (aad + aad_offset);
+	      grub_memcpy(aad + aad_offset, dnp, 64);
+	      dno->dn_used = 0;
+	      dno->dn_flags &= DNODE_FLAG_SPILL_BLKPTR;
+	      int has_spill = dnp->dn_flags & DNODE_FLAG_SPILL_BLKPTR;
+	      unsigned i;
+
+	      aad_offset += 64;
+
+	      for (i = 0; i < dnp->dn_nblkptr; i++) {
+		add_blkptr_to_aad (aad, &aad_offset, dnp->dn_blkptr[i], endian, 0);
+	      }
+
+	      if (has_spill)
+		add_blkptr_to_aad (aad, &aad_offset, dnp->dn_spill, endian, 0);
+
+	      char *bonus = DN_BONUS(dnp);
+	      char *bonusmaxptr = (char *) (dnp + 1);
+	      if (has_spill)
+		bonusmaxptr -= sizeof(blkptr_t);
+	      grub_size_t bonusmaxlen = bonusmaxptr - bonus;
+	      if (datto_is_encrypted_type(dnp->dn_bonustype))
+		{
+		  grub_memcpy(crypt + crypt_offset, bonus, bonusmaxlen);
+		  crypt_offset += bonusmaxlen;
+		}
+	      else
+		{
+		  grub_memcpy(aad + aad_offset, bonus, bonusmaxlen);
+		  grub_zfs_byteswap_type((aad + aad_offset), bonusmaxlen, dnp->dn_bonustype);
+		  aad_offset += bonusmaxlen;
+		}
+	    }
+	  err = grub_zfs_decrypt->decrypt_datto (&data->subvol.key_datto,
+						 iv, (bp)->blk_dva[2].dva_word[0],
+						 crypt, crypt_offset, aad, aad_offset,
+						 &zc.zc_word[2],
+						 endian);
+	  grub_size_t out_offset = 0;
+	  for (offset = 0; offset + sizeof (dnode_phys_t) <= psize; offset += sizeof(dnode_phys_t))
+	    {
+	      dnode_phys_t *dnp = (dnode_phys_t *) (void *) (compbuf + offset);
+	      int has_spill = dnp->dn_flags & DNODE_FLAG_SPILL_BLKPTR;
+	      if (!datto_is_encrypted_type(dnp->dn_bonustype))
+		continue;
+	      char * bonus = DN_BONUS(dnp);
+	      char *bonusmaxptr = (char *) (dnp + 1);
+	      if (has_spill)
+		bonusmaxptr -= sizeof(blkptr_t);
+	      grub_size_t bonusmaxlen = bonusmaxptr - bonus;
+	      grub_memcpy(bonus, crypt + out_offset, bonusmaxlen);
+	      out_offset += bonusmaxlen;
+	    }
+
+	}
+      else
+	err = grub_zfs_decrypt->decrypt_datto (&data->subvol.key_datto,
+					       iv, (bp)->blk_dva[2].dva_word[0],
+					       compbuf, psize, NULL, 0,
+					       &zc.zc_word[2],
+					       BP_GET_BYTEORDER(bp));
+    }
+  else if (oracle_encrypted)
+    {
+      unsigned i, besti = 0;
+      grub_uint64_t bestval = 0;
+      grub_dprintf("zfs", "Subvol has %d keys\n", (int) data->subvol.nkeys);
+      for (i = 0; i < data->subvol.nkeys; i++)
+	if (data->subvol.keyring[i].txg <= bp->blk_birth
+	    && data->subvol.keyring[i].txg > bestval)
+	  {
+	    besti = i;
+	    bestval = data->subvol.keyring[i].txg;
+	  }
+      if (bestval == 0)
+	{
+	  grub_free (compbuf);
+	  *buf = NULL;
+	  grub_dprintf ("zfs", "no key for txg %" PRIxGRUB_UINT64_T "\n",
+			bp->blk_birth);
+	  return grub_error (GRUB_ERR_BAD_FS, "no key found in keychain");
+	}
+      grub_dprintf ("zfs", "using key %u (%" PRIxGRUB_UINT64_T
+		    ", %p) for txg %" PRIxGRUB_UINT64_T "\n",
+		    besti, data->subvol.keyring[besti].txg,
+		    data->subvol.keyring[besti].cipher,
+		    bp->blk_birth);
+      err = grub_zfs_decrypt->decrypt_oracle (data->subvol.keyring[besti].cipher,
+					      data->subvol.keyring[besti].algo,
+					      &(bp)->blk_dva[2],
+					      compbuf, psize, zc.zc_mac,
+					      BP_GET_BYTEORDER(bp));
+    }
+  if (err)
+    {
+      grub_free (compbuf);
+      *buf = NULL;
+      return err;
     }
 
   if (comp != ZIO_COMPRESS_OFF)
@@ -2272,6 +2535,7 @@ zio_read (const blkptr_t *bp, void **buf,
 
       err = decomp_table[comp].decomp_func (compbuf, *buf, psize, lsize);
       grub_free (compbuf);
+      compbuf = NULL;
       if (err)
 	{
 	  grub_free (*buf);
@@ -2289,6 +2553,51 @@ zio_read (const blkptr_t *bp, void **buf,
 	}
       else
 	grub_zfs_byteswap_type(*buf, lsize, BP_GET_TYPE(bp));
+    }
+
+  if (!BP_IS_EMBEDDED(bp) && datto_authenticated && BP_GET_LEVEL(bp) > 0)
+    {
+      grub_uint64_t hash[8];
+      char *aad = grub_malloc(lsize);
+      grub_size_t aad_offset = 0;
+      if (!aad)
+	{
+	  grub_free (*buf);
+	  *buf = NULL;
+	  return grub_errno;
+	}
+      for (unsigned i = 0; i < lsize / sizeof(blkptr_t); i++)
+	add_blkptr_to_aad (aad, &aad_offset, ((blkptr_t *)*buf)[i], BP_GET_BYTEORDER(bp), 1);
+      grub_crypto_hash(GRUB_MD_SHA512, hash, aad, aad_offset);
+      grub_free(aad);
+
+      if (!GRUB_ZFS_IS_NATIVE_BYTEORDER(BP_GET_BYTEORDER(bp)))
+	{
+	  grub_zfs_byteswap_u64(&hash[0]);
+	  grub_zfs_byteswap_u64(&hash[1]);
+	}      
+
+      if (grub_crypto_memcmp(&zc.zc_word[2], hash, 8) != 0)
+	{
+	  grub_free (*buf);
+          *buf = NULL;
+	  grub_dprintf ("zfs", "actual hash "
+			"%016llx %016llx %016llx %016llx %016llx %016llx %016llx %016llx \n",
+			(unsigned long long) hash[0],
+			(unsigned long long) hash[1],
+			(unsigned long long) hash[2],
+			(unsigned long long) hash[3],
+			(unsigned long long) hash[4],
+			(unsigned long long) hash[5],
+			(unsigned long long) hash[6],
+			(unsigned long long) hash[7]);
+	  grub_dprintf ("zfs", "expected hash %016llx %016llx %016llx %016llx\n",
+			(unsigned long long) zc.zc_word[0],
+			(unsigned long long) zc.zc_word[1],
+			(unsigned long long) zc.zc_word[2],
+			(unsigned long long) zc.zc_word[3]);
+	  return grub_error (GRUB_ERR_BAD_FS, N_("hash verification failed"));
+	}
     }
 
   return GRUB_ERR_NONE;
@@ -2976,7 +3285,7 @@ dnode_get (dnode_phys_t * mdn, grub_uint64_t objnum, grub_uint8_t type,
       if (type && buf->dn_type != type)
 	return grub_error(GRUB_ERR_BAD_FS, "incorrect dnode type");
       if (data->pool_version >= SPA_VERSION_FEATURES
-	  && buf->dn.dn_extra_slots != 0)
+	  && buf->dn_extra_slots != 0)
 	return grub_error (GRUB_ERR_NOT_IMPLEMENTED_YET,
 			   N_("large dnodes are not supported"));
       return GRUB_ERR_NONE;
@@ -2984,7 +3293,7 @@ dnode_get (dnode_phys_t * mdn, grub_uint64_t objnum, grub_uint8_t type,
 
   grub_dprintf ("zfs", "blkid=%llx\n",
 		(unsigned long long) blkid);
-  err = dmu_read (mdn, blkid, &dnbuf, data);
+  err = dmu_read (mdn, blkid, (void **) &dnbuf, data);
   if (err)
     return err;
   if (dnbuf == NULL)
@@ -3012,7 +3321,7 @@ dnode_get (dnode_phys_t * mdn, grub_uint64_t objnum, grub_uint8_t type,
     return grub_error(GRUB_ERR_BAD_FS, "incorrect dnode type");
   /* Padding before large_dnode.  */
   if (data->pool_version >= SPA_VERSION_FEATURES
-      && buf->dn.dn_extra_slots != 0)
+      && buf->dn_extra_slots != 0)
     return grub_error (GRUB_ERR_NOT_IMPLEMENTED_YET,
 		       N_("large dnodes are not supported"));
 
@@ -3546,8 +3855,8 @@ load_zap_key (const void *name, grub_size_t namelen, const void *val_in,
   ctx->subvol->keyring[ctx->keyn].algo =
     grub_le_to_cpu64 (*(grub_uint64_t *) val_in);
   ctx->subvol->keyring[ctx->keyn].cipher =
-    grub_zfs_load_key (val_in, nelem, ctx->salt,
-		       ctx->subvol->keyring[ctx->keyn].algo);
+    grub_zfs_decrypt->load_key_oracle (val_in, nelem, ctx->salt,
+				       ctx->subvol->keyring[ctx->keyn].algo);
   ctx->keyn++;
   return 0;
 }
@@ -3614,6 +3923,82 @@ dnode_get_fullpath (const char *fullpath, struct subvolume *subvol,
 
   grub_dprintf ("zfs", "alive\n");
 
+  grub_uint64_t crypt_obj;
+
+  err = zap_lookup (dn, "com.datto:crypto_key_obj", &crypt_obj, data, 0);
+  if (err)
+    {
+      grub_errno = GRUB_ERR_NONE;
+      crypt_obj = 0;
+    }
+
+  grub_dprintf("zfs", "crypt obj = %lld\n", (long long) crypt_obj);
+  subvol->is_datto_encrypted = crypt_obj != 0;
+
+  if (grub_zfs_decrypt && crypt_obj)
+    {
+      dnode_phys_t crypt_dn;
+      err = dnode_get (&(data->mos), crypt_obj, 0xc4,
+		       &crypt_dn, data);
+      if (err)
+	{
+	  grub_free (fsname);
+	  grub_free (snapname);
+	  return err;
+	}
+
+      err = dnode_get (&(data->mos), crypt_obj, 0 /* ?? */,
+		       &crypt_dn, data);
+      struct grub_zfs_crypt_datto_data crypt_datto_data = { 0 };
+      grub_uint64_t pbkdf2iters = 0, pbkdf2salt = 0, guid = 0, algo = 0, version = 0;
+      zap_iterate (&crypt_dn, 1, fill_crypt_datto_data, &crypt_datto_data, data);
+
+      err = zap_lookup (&crypt_dn, "pbkdf2iters", &pbkdf2iters, data, 0);
+      if (err)
+	{
+	  grub_errno = GRUB_ERR_NONE;
+	  pbkdf2iters = 0;
+	}
+
+      err = zap_lookup (&crypt_dn, "DSL_CRYPTO_GUID", &guid, data, 0);
+      if (err)
+	{
+	  grub_errno = GRUB_ERR_NONE;
+	  guid = 0;
+	}
+
+      err = zap_lookup (&crypt_dn, "DSL_CRYPTO_SUITE", &algo, data, 0);
+      if (err)
+	{
+	  grub_errno = GRUB_ERR_NONE;
+	  algo = 0;
+	}
+
+      err = zap_lookup (&crypt_dn, "DSL_CRYPTO_VERSION", &version, data, 0);
+      if (err)
+	{
+	  grub_errno = GRUB_ERR_NONE;
+	  version = 0;
+	}
+
+      err = zap_lookup (&crypt_dn, "pbkdf2salt", &pbkdf2salt, data, 0);
+      if (err)
+	{
+	  grub_errno = GRUB_ERR_NONE;
+	  pbkdf2salt = 0;
+	}
+
+      pbkdf2salt = grub_cpu_to_le64(pbkdf2salt);
+
+      subvol->key_datto = grub_zfs_decrypt->load_key_datto(crypt_datto_data.iv, crypt_datto_data.ivlen,
+							   crypt_datto_data.mac, crypt_datto_data.maclen,
+							   crypt_datto_data.master, crypt_datto_data.masterlen,
+							   crypt_datto_data.hmac, crypt_datto_data.hmaclen,
+							   (const grub_uint8_t *) &pbkdf2salt, sizeof (pbkdf2salt),
+							   pbkdf2iters, guid, algo, version);
+    }
+
+
   headobj = ((dsl_dir_phys_t *) DN_BONUS (dn))->dd_head_dataset_obj;
 
   err = dnode_get (&(data->mos), headobj, 0, &subvol->mdn, data);
@@ -3627,7 +4012,7 @@ dnode_get_fullpath (const char *fullpath, struct subvolume *subvol,
 
   grub_dprintf("zfs", "keychain obj = %lld\n", (long long) keychainobj);
 
-  if (grub_zfs_decrypt && keychainobj)
+  if (grub_zfs_decrypt && !subvol->is_datto_encrypted && keychainobj)
     {
       struct dnode_get_fullpath_ctx ctx = {
 	.subvol = subvol,
@@ -4324,24 +4709,18 @@ grub_zfs_getmdnobj (grub_device_t dev, const char *fsfilename,
   return err;
 }
 
-/* Encrypted datasets and large dnodes are not supported.  */
+/* Large dnodes are not supported.  */
 static grub_err_t
-check_dataset_readable (dnode_end_t *ds, int *readable,
+check_dataset_readable (dnode_phys_t *ds, int *readable,
 			struct grub_zfs_data *data)
 {
-  dsl_dataset_phys_t *dsp = (dsl_dataset_phys_t *) DN_BONUS (&ds->dn);
   grub_uint64_t val;
   grub_err_t err;
 
   *readable = 0;
 
-  /* OpenZFS encryption: crypt bit set in the objset block pointer.  */
-  if (data->pool_version >= SPA_VERSION_FEATURES
-      && ((grub_zfs_to_cpu64 (dsp->ds_bp.blk_prop, ds->endian) >> 61) & 1))
-    return GRUB_ERR_NONE;
-
   /* Active per-dataset features are keys in the dataset's ZAP.  */
-  if (ds->dn.dn_type == DMU_OTN_ZAP_METADATA)
+  if (ds->dn_type == DMU_OTN_ZAP_METADATA)
     {
       err = zap_lookup (ds, "org.zfsonlinux:large_dnode", &val, data, 0);
       if (err == GRUB_ERR_NONE)
