@@ -2660,7 +2660,7 @@ The following properties are supported by all components:
 @chapter Booting GRUB from the network
 
 The following instructions don't work for *-emu, i386-qemu, i386-coreboot,
-i386-multiboot, mips_loongson, mips-arc and mips_qemu_mips
+i386-multiboot, mips_loongson and mips-arc
 
 To generate a netbootable directory, run:
 

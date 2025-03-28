@@ -36,8 +36,6 @@ static const char *modnames_def[] = {
   "pata", "ahci", "usbms", "ohci", "uhci", "ehci", "nvme"
 #elif defined (GRUB_MACHINE_MIPS_LOONGSON)
   "pata", "ahci", "usbms", "ohci", "uhci", "ehci"
-#elif defined (GRUB_MACHINE_MIPS_QEMU_MIPS)
-  "pata"
 #else
 #error "Fill this"
 #endif
