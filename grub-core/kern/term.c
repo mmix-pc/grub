@@ -108,6 +108,7 @@ int
 grub_getkey (void)
 {
   int ret;
+  grub_term_input_t term;
 
   grub_refresh ();
 
@@ -116,6 +117,16 @@ grub_getkey (void)
       ret = grub_getkey_noblock ();
       if (ret != GRUB_TERM_NO_KEY)
 	return ret;
+
+      /*
+       * Only wait when one terminal can service all input.  Native USB
+       * still needs polling even if no USB keyboard is currently active.
+       */
+      term = grub_term_inputs;
+      if (term && !term->next && !grub_term_poll_usb && term->wait
+	  && term->wait (term))
+	continue;
+
       grub_cpu_idle ();
     }
 }

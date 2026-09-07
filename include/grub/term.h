@@ -158,6 +158,15 @@ struct grub_term_input
   /* Get keyboard modifier status.  */
   int (*getkeystatus) (struct grub_term_input *term);
 
+  /*
+   * Optionally wait briefly for input, without consuming it.  Called only
+   * after polling finds no key, with this terminal as the sole active input
+   * and native USB polling disabled.  The wait must be bounded so that other
+   * polling work can resume.  Return nonzero if a wait was performed, or zero
+   * to fall back to grub_cpu_idle ().
+   */
+  int (*wait) (struct grub_term_input *term);
+
   void *data;
 };
 typedef struct grub_term_input *grub_term_input_t;

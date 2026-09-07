@@ -1467,6 +1467,21 @@ program = {
 
 program = {
   testcase = native;
+  name = efi_console_wait_test;
+  common = tests/efi_console_wait_test.c;
+  common = tests/lib/unit_test.c;
+  common = grub-core/kern/list.c;
+  common = grub-core/kern/misc.c;
+  common = grub-core/kern/term.c;
+  common = grub-core/term/efi/console.c;
+  common = grub-core/tests/lib/test.c;
+  ldadd = libgrubkern.a;
+  ldadd = grub-core/lib/gnulib/libgnu.a;
+  ldadd = '$(LIBDEVMAPPER) $(LIBZFS) $(LIBNVPAIR) $(LIBGEOM)';
+};
+
+program = {
+  testcase = native;
   name = printf_test;
   common = tests/printf_unit_test.c;
   common = tests/lib/unit_test.c;
