@@ -325,39 +325,43 @@ grub_claimmap (grub_addr_t addr, grub_size_t size)
   return GRUB_ERR_NONE;
 }
 
-/* Get the device arguments of the Open Firmware node name `path'.  */
 static char *
-grub_ieee1275_get_devargs (const char *path)
+grub_ieee1275_find_colon_separator (const char *path)
 {
   char *colon = grub_strrchr (path, ':');
 
-  if (! colon)
-    return 0;
-
-  return grub_strdup (colon + 1);
-}
-
-/* Get the device path of the Open Firmware node name `path'.  */
-char *
-grub_ieee1275_get_devname (const char *path)
-{
-  char *colon = grub_strchr (path, ':');
-  int pathlen = grub_strlen (path);
-  struct grub_ieee1275_devalias curalias;
+  if (!colon)
+    return NULL;
 
   /* Check some special cases */
   if (grub_strstr (path, "nvme-of"))
     {
       char *namespace_split = grub_strstr (path, "/namespace@");
       if (namespace_split)
-        {
-          colon = grub_strchr (namespace_split, ':');
-        }
+	colon = grub_strchr (namespace_split, ':');
       else
-        {
-          colon = NULL;
-        }
+	colon = NULL;
     }
+
+  return colon;
+}
+
+/* Get the device arguments of the Open Firmware node name `path'.  */
+static char *
+grub_ieee1275_get_devargs (const char *path)
+{
+  char *colon = grub_ieee1275_find_colon_separator (path);
+
+  return colon ? grub_strdup (colon + 1) : NULL;
+}
+
+/* Get the device path of the Open Firmware node name `path'.  */
+char *
+grub_ieee1275_get_devname (const char *path)
+{
+  char *colon = grub_ieee1275_find_colon_separator (path);
+  int pathlen = grub_strlen (path);
+  struct grub_ieee1275_devalias curalias;
 
   if (colon)
     pathlen = (int)(colon - path);
