@@ -16,11 +16,11 @@
  *  along with GRUB.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include <grub/machine/memory.h>
-#include <grub/machine/console.h>
+#include <grub/i386/pc/memory.h>
+#include <grub/i386/pc/console.h>
 #include <grub/term.h>
 #include <grub/types.h>
-#include <grub/machine/int.h>
+#include <grub/i386/pc/int.h>
 
 static grub_uint8_t grub_console_cur_color = 0x7;
 
@@ -273,11 +273,46 @@ grub_console_setcolorstate (struct grub_term_output *term
   }
 }
 
+/* Disable failed waits until console input is reinitialized.  */
+static int input_wait_failed;
+
+static grub_err_t
+grub_console_input_init (struct grub_term_input *term __attribute__ ((unused)))
+{
+  input_wait_failed = 0;
+  return GRUB_ERR_NONE;
+}
+
+static int
+grub_console_wait (struct grub_term_input *term __attribute__ ((unused)))
+{
+  struct grub_bios_int_registers regs = { 0 };
+
+  if (input_wait_failed)
+    return 0;
+
+  regs.eax = 0x8600;
+  regs.ecx = 0;
+  /* INT 15h/AH=86h takes CX:DX microseconds.  */
+  regs.edx = 20 * 1000;
+  regs.flags = GRUB_CPU_INT_FLAGS_DEFAULT | GRUB_CPU_INT_FLAGS_CARRY;
+  grub_bios_interrupt (0x15, &regs);
+  if (regs.flags & GRUB_CPU_INT_FLAGS_CARRY)
+    {
+      input_wait_failed = 1;
+      return 0;
+    }
+
+  return 1;
+}
+
 static struct grub_term_input grub_console_term_input =
   {
     .name = "console",
     .getkey = grub_console_getkey,
-    .getkeystatus = grub_console_getkeystatus
+    .getkeystatus = grub_console_getkeystatus,
+    .init = grub_console_input_init,
+    .wait = grub_console_wait
   };
 
 static struct grub_term_output grub_console_term_output =

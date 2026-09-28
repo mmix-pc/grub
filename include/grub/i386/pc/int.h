@@ -23,9 +23,11 @@
 #include <grub/i386/pc/int_types.h>
 
 #ifdef GRUB_MACHINE_PCBIOS
+#if defined (__i386__)
+__attribute__ ((regparm(3)))
+#endif
 void EXPORT_FUNC (grub_bios_interrupt) (grub_uint8_t intno,
-					struct grub_bios_int_registers *regs)
-     __attribute__ ((regparm(3)));
+					struct grub_bios_int_registers *regs);
 
 extern struct grub_i386_idt *EXPORT_VAR(grub_realidt);
 #endif

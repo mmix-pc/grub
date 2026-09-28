@@ -70,6 +70,7 @@
     matrix:
       - TYPE: native
         TEST:
+          - bios_console_wait_test
           - cmp_test
           - cpio_test
           - date_test
