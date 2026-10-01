@@ -2495,15 +2495,47 @@ SUFFIX (grub_mkimage_load_image) (const char *kernel_path,
   smd.section_entsize = grub_target_to_host16 (e->e_shentsize);
   smd.num_sections = grub_target_to_host16 (e->e_shnum);
 
-  if (kernel_size < section_offset
-		    + (grub_uint32_t) smd.section_entsize * smd.num_sections)
+  if (smd.section_entsize < sizeof (Elf_Shdr)
+      || section_offset > kernel_size
+      || smd.num_sections > ((kernel_size - section_offset)
+			     / smd.section_entsize))
     grub_util_error (_("premature end of file %s"), kernel_path);
 
   smd.sections = (Elf_Shdr *) (kernel_img + section_offset);
 
+  if (grub_target_to_host16 (e->e_shstrndx) >= smd.num_sections)
+    grub_util_error (_("invalid section index in %s"), kernel_path);
+
+  for (i = 0, s = smd.sections;
+       i < smd.num_sections;
+       i++, s = (Elf_Shdr *) ((char *) s + smd.section_entsize))
+    if (grub_target_to_host32 (s->sh_type) != SHT_NOBITS)
+      {
+	grub_uint32_t type = grub_target_to_host32 (s->sh_type);
+	grub_uint64_t offset = grub_target_to_host (s->sh_offset);
+	grub_uint64_t size = grub_target_to_host (s->sh_size);
+	grub_uint64_t entsize = grub_target_to_host (s->sh_entsize);
+
+	if (offset > kernel_size || size > kernel_size - offset)
+	  grub_util_error (_("premature end of file %s"), kernel_path);
+
+	if ((type == SHT_SYMTAB || type == SHT_DYNSYM)
+	    && (entsize < sizeof (Elf_Sym) || size % entsize != 0
+		|| grub_target_to_host32 (s->sh_link) >= smd.num_sections))
+	  grub_util_error (_("invalid symbol table in %s"), kernel_path);
+
+	if ((type == SHT_REL || type == SHT_RELA)
+	    && (entsize < (type == SHT_REL ? sizeof (Elf_Rel)
+					    : sizeof (Elf_Rela))
+		|| size % entsize != 0
+		|| grub_target_to_host32 (s->sh_link) >= smd.num_sections
+		|| grub_target_to_host32 (s->sh_info) >= smd.num_sections))
+	  grub_util_error (_("invalid relocation table in %s"), kernel_path);
+      }
+
   /* Relocate sections then symbols in the virtual address space.  */
   s = (Elf_Shdr *) ((char *) smd.sections
-		      + grub_host_to_target16 (e->e_shstrndx) * smd.section_entsize);
+		      + grub_target_to_host16 (e->e_shstrndx) * smd.section_entsize);
   smd.strtab = (char *) e + grub_host_to_target_addr (s->sh_offset);
 
   smd.addrs = xcalloc (smd.num_sections, sizeof (*smd.addrs));
