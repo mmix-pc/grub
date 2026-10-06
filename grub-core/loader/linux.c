@@ -475,6 +475,10 @@ grub_initrd_load (struct grub_linux_initrd_context *initrd_ctx,
 	  goto fail;
 	}
 
+      /* The synthesized initrd does not have 'file'. Skip in-place verifier. */
+      if (initrd_ctx->components[i].file == NULL)
+	goto next;
+
       /*
        * Measure the buffer the kernel is actually going to consume. The
        * verifiers which authenticate the file already ran when it was opened
@@ -491,6 +495,7 @@ grub_initrd_load (struct grub_linux_initrd_context *initrd_ctx,
 	  goto fail;
 	}
 
+ next:
       ptr += cursize;
     }
   if (newc)
