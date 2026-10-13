@@ -41,6 +41,7 @@
 GRUB_MOD_LICENSE ("GPLv3+");
 
 static grub_gfxmenu_view_t cached_view;
+static char *cached_view_lang;
 
 static void
 grub_gfxmenu_viewer_fini (void *data __attribute__ ((unused)))
@@ -57,6 +58,7 @@ grub_gfxmenu_try (int entry, grub_menu_t menu, int nested)
   struct grub_menu_viewer *instance;
   grub_err_t err;
   struct grub_video_mode_info mode_info;
+  const char *lang;
 
   theme_path = grub_env_get ("theme");
   if (! theme_path)
@@ -80,12 +82,26 @@ grub_gfxmenu_try (int entry, grub_menu_t menu, int nested)
 					theme_path);
     }
 
+  lang = grub_env_get ("lang") ? : "";
+
   if (!cached_view || grub_strcmp (cached_view->theme_path,
 				   full_theme_path ? : theme_path) != 0
       || cached_view->screen.width != mode_info.width
-      || cached_view->screen.height != mode_info.height)
+      || cached_view->screen.height != mode_info.height
+      || grub_strcmp (cached_view_lang ? : "", lang) != 0)
     {
+      char *new_lang = grub_strdup (lang);
+
+      if (!new_lang)
+	{
+	  grub_free (full_theme_path);
+	  grub_free (instance);
+	  return grub_errno;
+	}
+
       grub_gfxmenu_view_destroy (cached_view);
+      grub_free (cached_view_lang);
+      cached_view_lang = new_lang;
       /* Create the view.  */
       cached_view = grub_gfxmenu_view_new (full_theme_path ? : theme_path,
 					   mode_info.width,
@@ -146,5 +162,6 @@ GRUB_MOD_INIT (gfxmenu)
 GRUB_MOD_FINI (gfxmenu)
 {
   grub_gfxmenu_view_destroy (cached_view);
+  grub_free (cached_view_lang);
   grub_gfxmenu_try_hook = NULL;
 }
