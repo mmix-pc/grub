@@ -126,7 +126,7 @@ insert_dir (const char *name, struct dir **root,
 	  struct dir *n;
 	  n = grub_zalloc (sizeof (*n));
 	  if (!n)
-	    return 0;
+	    return grub_errno;
 	  n->next = *head;
 	  n->name = grub_strndup (cb, ce - cb);
 	  if (ptr)
