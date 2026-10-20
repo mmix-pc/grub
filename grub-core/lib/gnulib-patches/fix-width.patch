@@ -14,7 +14,7 @@ index ba6a407f7..d0685b3d4 100644
  
  #ifndef ARGP_FMTSTREAM_USE_LINEWRAP
  
-@@ -115,6 +117,51 @@ weak_alias (__argp_fmtstream_free, argp_fmtstream_free)
+@@ -114,6 +116,51 @@ weak_alias (__argp_fmtstream_free, argp_fmtstream_free)
  #endif
  #endif
  
@@ -66,7 +66,7 @@ index ba6a407f7..d0685b3d4 100644
  /* Process FS's buffer so that line wrapping is done from POINT_OFFS to the
     end of its buffer.  This code is mostly from glibc stdio/linewrap.c.  */
  void
-@@ -168,13 +215,15 @@ __argp_fmtstream_update (argp_fmtstream_t fs)
+@@ -166,13 +213,15 @@ __argp_fmtstream_update (argp_fmtstream_t fs)
        if (!nl)
          {
            /* The buffer ends in a partial line.  */
@@ -84,7 +84,7 @@ index ba6a407f7..d0685b3d4 100644
                break;
              }
            else
-@@ -182,14 +231,18 @@ __argp_fmtstream_update (argp_fmtstream_t fs)
+@@ -180,14 +229,18 @@ __argp_fmtstream_update (argp_fmtstream_t fs)
                 the end of the buffer.  */
              nl = fs->p;
          }
@@ -111,7 +111,7 @@ index ba6a407f7..d0685b3d4 100644
  
        /* This line is too long.  */
        r = fs->rmargin - 1;
-@@ -225,7 +278,7 @@ __argp_fmtstream_update (argp_fmtstream_t fs)
+@@ -223,7 +276,7 @@ __argp_fmtstream_update (argp_fmtstream_t fs)
            char *p, *nextline;
            int i;
  
@@ -120,7 +120,7 @@ index ba6a407f7..d0685b3d4 100644
            while (p >= buf && !isblank ((unsigned char) *p))
              --p;
            nextline = p + 1;     /* This will begin the next line.  */
-@@ -243,7 +296,7 @@ __argp_fmtstream_update (argp_fmtstream_t fs)
+@@ -241,7 +294,7 @@ __argp_fmtstream_update (argp_fmtstream_t fs)
              {
                /* A single word that is greater than the maximum line width.
                   Oh well.  Put it on an overlong line by itself.  */
@@ -129,7 +129,7 @@ index ba6a407f7..d0685b3d4 100644
                /* Find the end of the long word.  */
                if (p < nl)
                  do
-@@ -277,7 +330,8 @@ __argp_fmtstream_update (argp_fmtstream_t fs)
+@@ -275,7 +328,8 @@ __argp_fmtstream_update (argp_fmtstream_t fs)
                && fs->p > nextline)
              {
                /* The margin needs more blanks than we removed.  */
@@ -143,7 +143,7 @@ diff --git a/lib/argp-help.c b/lib/argp-help.c
 index e5375a0f0..5d8f451ec 100644
 --- a/lib/argp-help.c
 +++ b/lib/argp-help.c
-@@ -52,6 +52,7 @@
+@@ -51,6 +51,7 @@
  #include "argp.h"
  #include "argp-fmtstream.h"
  #include "argp-namefrob.h"
@@ -151,20 +151,20 @@ index e5375a0f0..5d8f451ec 100644
  
  #ifndef SIZE_MAX
  # define SIZE_MAX ((size_t) -1)
-@@ -1547,7 +1548,7 @@ argp_args_usage (const struct argp *argp, const struct argp_state *state,
+@@ -1579,7 +1579,7 @@ argp_args_usage (const struct argp *argp, const struct argp_state *state,
  
-       /* Manually do line wrapping so that it (probably) won't get wrapped at
-          any embedded spaces.  */
--      space (stream, 1 + nl - cp);
-+      space (stream, 1 + mbsnwidth (cp, nl - cp, MBSW_STOP_AT_NUL));
+         /* Manually do line wrapping so that it (probably) won't get wrapped at
+            any embedded spaces.  */
+-        space (stream, 1 + nl - cp);
++        space (stream, 1 + mbsnwidth (cp, nl - cp, MBSW_STOP_AT_NUL));
  
-       __argp_fmtstream_write (stream, cp, nl - cp);
-     }
+         __argp_fmtstream_write (stream, cp, nl - cp);
+       }
 diff --git a/lib/mbswidth.c b/lib/mbswidth.c
 index 408a15e34..b3fb7f83a 100644
 --- a/lib/mbswidth.c
 +++ b/lib/mbswidth.c
-@@ -38,6 +38,14 @@
+@@ -41,6 +41,14 @@
  /* Get INT_MAX.  */
  #include <limits.h>
  
@@ -179,32 +179,32 @@ index 408a15e34..b3fb7f83a 100644
  /* Returns the number of columns needed to represent the multibyte
     character string pointed to by STRING.  If a non-printable character
     occurs, and MBSW_REJECT_UNPRINTABLE is specified, -1 is returned.
-@@ -90,6 +98,10 @@ mbsnwidth (const char *string, size_t nbytes, int flags)
+@@ -95,6 +103,10 @@ mbsnwidth (const char *string, size_t nbytes, int flags)
                p++;
                width++;
                break;
 +            case '\0':
 +              if (flags & MBSW_STOP_AT_NUL)
-+                return width;
++                return (width > INT_MAX ? INT_MAX : width);
 +              FALLTHROUGH;
              default:
                /* If we have a multibyte sequence, scan it up to its end.  */
                {
-@@ -168,6 +180,9 @@ mbsnwidth (const char *string, size_t nbytes, int flags)
-     {
-       unsigned char c = (unsigned char) *p++;
- 
-+      if (c == 0 && (flags & MBSW_STOP_AT_NUL))
-+        return width;
-+
-       if (isprint (c))
+@@ -169,6 +181,9 @@ mbsnwidth (const char *string, size_t nbytes, int flags)
          {
-           if (width == INT_MAX)
+           unsigned char c = (unsigned char) *p++;
+ 
++          if (c == 0 && (flags & MBSW_STOP_AT_NUL))
++            return (width > INT_MAX ? INT_MAX : width);
++
+           if (isprint (c))
+             width++;
+           else if (!(flags & MBSW_REJECT_UNPRINTABLE))
 diff --git a/lib/mbswidth.h b/lib/mbswidth.h
 index 2b5c53c37..45a123e63 100644
 --- a/lib/mbswidth.h
 +++ b/lib/mbswidth.h
-@@ -40,6 +40,10 @@ extern "C" {
+@@ -45,6 +45,10 @@ extern "C" {
     control characters and 1 otherwise.  */
  #define MBSW_REJECT_UNPRINTABLE 2
  

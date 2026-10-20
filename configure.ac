@@ -393,6 +393,10 @@ AC_PATH_PROGS(MAKEINFO, makeinfo true)
 #
 
 AC_PROG_CC
+# gnulib probes <stdckdint.h> with the host compiler, but the generated header
+# is also used for target modules, whose compiler may lack it (GCC < 14).
+# Always use gnulib's builtin-based replacement.
+ac_cv_header_stdckdint_h=no
 gl_EARLY
 AC_PROG_CXX
 AM_PROG_CC_C_O
