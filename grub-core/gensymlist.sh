@@ -31,7 +31,13 @@ cat <<EOF
  *  along with GRUB.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+/*
+ * Only emu builds against the host's headers and gnulib; real targets are
+ * -nostdinc and must not see the host's gnulib configuration.
+ */
+#ifdef GRUB_MACHINE_EMU
 #include <../config-util.h>
+#endif
 EOF
 
 for i in $*; do
