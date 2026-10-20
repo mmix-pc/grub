@@ -16,6 +16,12 @@
  *  along with GRUB.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+/*
+ * config.h must come first: unit tests build with gnulib's replacement
+ * headers on the include path, and those refuse to work without it.
+ */
+#include <config.h>
+
 /* Unit tests are normal programs, so they can include C library.  */
 #include <string.h>
 
