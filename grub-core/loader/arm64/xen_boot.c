@@ -314,6 +314,7 @@ all_binaries_unload (void)
 
   if (xen_hypervisor)
     single_binary_unload (xen_hypervisor);
+  xen_hypervisor = NULL;
 
   return;
 }
