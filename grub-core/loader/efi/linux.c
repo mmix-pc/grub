@@ -338,9 +338,11 @@ grub_linux_unload (void)
 			 GRUB_EFI_BYTES_TO_PAGES (initrd_end - initrd_start));
   initrd_start = initrd_end = 0;
   grub_free (linux_args);
+  linux_args = NULL;
   if (kernel_addr)
     grub_efi_free_pages ((grub_addr_t) kernel_addr,
 			 GRUB_EFI_BYTES_TO_PAGES (kernel_size));
+  kernel_addr = NULL;
 #if !defined(__i386__) && !defined(__x86_64__)
   grub_fdt_unload ();
 #endif
@@ -724,11 +726,17 @@ fail:
     }
 
   if (linux_args && !loaded)
-    grub_free (linux_args);
+    {
+      grub_free (linux_args);
+      linux_args = NULL;
+    }
 
   if (kernel_addr && !loaded)
-    grub_efi_free_pages ((grub_addr_t) kernel_addr,
-			 GRUB_EFI_BYTES_TO_PAGES (kernel_size));
+    {
+      grub_efi_free_pages ((grub_addr_t) kernel_addr,
+			   GRUB_EFI_BYTES_TO_PAGES (kernel_size));
+      kernel_addr = NULL;
+    }
 
   return grub_errno;
 }
