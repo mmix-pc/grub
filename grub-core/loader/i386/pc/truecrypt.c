@@ -95,9 +95,8 @@ grub_cmd_truecrypt (grub_command_t cmd __attribute__ ((unused)),
   if (argc == 0)
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
-  rel = NULL;
-
   grub_dl_ref (my_mod);
+  grub_loader_unset ();
 
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_TRUECRYPT);
   if (! file)
