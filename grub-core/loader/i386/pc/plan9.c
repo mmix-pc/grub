@@ -409,6 +409,7 @@ grub_cmd_plan9 (grub_extcmd_context_t ctxt, int argc, char *argv[])
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
   grub_dl_ref (my_mod);
+  grub_loader_unset ();
 
   rel = grub_relocator_new ();
   if (!rel)
