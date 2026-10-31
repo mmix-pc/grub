@@ -356,7 +356,6 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
 							     binary->align),
 		      binary->size) != (grub_ssize_t) binary->size)
     {
-      single_binary_unload (binary);
       grub_error (GRUB_ERR_BAD_OS, N_("premature end of file %s"), argv[0]);
       return;
     }
@@ -367,7 +366,6 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
       binary->cmdline = grub_zalloc (binary->cmdline_size);
       if (!binary->cmdline)
 	{
-	  single_binary_unload (binary);
 	  grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
 	  return;
 	}
