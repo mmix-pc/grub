@@ -911,12 +911,8 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 	  vid_mode = GRUB_LINUX_VID_MODE_EXTENDED;
 	else if (grub_strcmp (val, "ask") == 0)
 	  {
-	    grub_puts_ (N_("Legacy `ask' parameter no longer supported."));
-
-	    /* We usually would never do this in a loader, but "vga=ask" means user
-	       requested interaction, so it can't hurt to request keyboard input.  */
-	    grub_wait_after_message ();
-
+	    grub_error (GRUB_ERR_BAD_ARGUMENT,
+			N_("Legacy `ask' parameter no longer supported"));
 	    goto fail;
 	  }
 	else
