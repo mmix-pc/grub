@@ -312,7 +312,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 					   GRUB_LINUX_CL_OFFSET
 					   + maximal_cmdline_size);
     if (err)
-      return err;
+      goto fail;
     grub_linux_real_chunk = get_virtual_current_address (ch);
   }
 
@@ -359,7 +359,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 					   grub_linux_prot_target,
 					   grub_linux16_prot_size);
     if (err)
-      return err;
+      goto fail;
     grub_linux_prot_chunk = get_virtual_current_address (ch);
   }
 
@@ -384,6 +384,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
       grub_dl_unref (my_mod);
       loaded = 0;
       grub_relocator_unload (relocator);
+      relocator = NULL;
     }
 
   return grub_errno;
