@@ -159,6 +159,8 @@ grub_cmd_appleloader (grub_command_t cmd __attribute__ ((unused)),
 
   grub_dl_ref (my_mod);
 
+  grub_loader_unset ();
+
   /* Initialize some global variables.  */
   image_handle = 0;
 
