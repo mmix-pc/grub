@@ -259,7 +259,7 @@ grub_chainloader_cmd (const char *filename, grub_chainloader_flags_t flags)
   if (file)
     grub_file_close (file);
 
-  grub_dl_unref (my_mod);
+  grub_chainloader_unload ();
 }
 
 static grub_err_t
