@@ -369,6 +369,7 @@ grub_cmd_xnu_kernel (grub_command_t cmd __attribute__ ((unused)),
   if (argc < 1)
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
+  grub_loader_unset ();
   grub_xnu_unload ();
 
   macho = grub_macho_open (args[0], GRUB_FILE_TYPE_XNU_KERNEL, 0);
@@ -478,6 +479,7 @@ grub_cmd_xnu_kernel64 (grub_command_t cmd __attribute__ ((unused)),
   if (argc < 1)
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
+  grub_loader_unset ();
   grub_xnu_unload ();
 
   macho = grub_macho_open (args[0], GRUB_FILE_TYPE_XNU_KERNEL, 1);
