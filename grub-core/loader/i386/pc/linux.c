@@ -132,13 +132,12 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   grub_addr_t grub_linux_prot_target;
   grub_err_t err;
 
+  if (argc == 0)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
+
   grub_dl_ref (my_mod);
 
-  if (argc == 0)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
-      goto fail;
-    }
+  grub_loader_unset ();
 
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_LINUX_KERNEL);
   if (! file)
