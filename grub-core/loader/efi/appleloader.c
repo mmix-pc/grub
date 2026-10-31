@@ -57,7 +57,7 @@ grub_appleloader_boot (void)
   b = grub_efi_system_table->boot_services;
   b->start_image (image_handle, 0, 0);
 
-  grub_appleloader_unload ();
+  grub_loader_unset ();
 
   return grub_errno;
 }
