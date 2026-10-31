@@ -118,6 +118,8 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)), int argc,
   if (argc == 0)
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
+  grub_loader_unset ();
+
   if (!grub_util_is_regular (argv[0]))
     return grub_error (GRUB_ERR_FILE_NOT_FOUND,
 		       N_("cannot find kernel file %s"), argv[0]);
