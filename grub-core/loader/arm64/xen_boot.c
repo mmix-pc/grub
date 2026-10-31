@@ -457,13 +457,12 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
   struct linux_arch_kernel_header lh;
   grub_file_t file = NULL;
 
+  if (!argc)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
+
   grub_dl_ref (my_mod);
 
-  if (!argc)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
-      goto fail;
-    }
+  grub_loader_unset ();
 
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_XEN_HYPERVISOR);
   if (!file)
@@ -473,14 +472,10 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
     goto fail;
   grub_file_seek (file, 0);
 
-  /* if another module has called grub_loader_set,
-     we need to make sure that another module is unloaded properly */
-  grub_loader_unset ();
-
   xen_hypervisor =
     (struct xen_boot_binary *) grub_zalloc (sizeof (struct xen_boot_binary));
   if (!xen_hypervisor)
-    return grub_errno;
+    goto fail;
 
   xen_hypervisor->is_hypervisor = true;
   xen_hypervisor->align
