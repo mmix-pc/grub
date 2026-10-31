@@ -671,6 +671,7 @@ grub_linux_unload (void)
   loaded = 0;
   grub_free (linux_cmdline);
   linux_cmdline = 0;
+  free_pages ();
   return GRUB_ERR_NONE;
 }
 
@@ -1054,6 +1055,9 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
     {
       grub_dl_unref (my_mod);
       loaded = 0;
+      grub_free (linux_cmdline);
+      linux_cmdline = 0;
+      free_pages ();
     }
 
   return grub_errno;
