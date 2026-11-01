@@ -390,7 +390,10 @@ grub_cmd_xnu_kernel (grub_command_t cmd __attribute__ ((unused)),
 
   grub_xnu_relocator = grub_relocator_new ();
   if (!grub_xnu_relocator)
-    return grub_errno;
+    {
+      grub_macho_close (macho);
+      return grub_errno;
+    }
   grub_xnu_heap_target_start = startcode;
   err = grub_xnu_heap_malloc (endcode - startcode, &loadaddr,
 			      &loadaddr_target);
@@ -448,12 +451,18 @@ grub_cmd_xnu_kernel (grub_command_t cmd __attribute__ ((unused)),
 
   err = grub_verify_string (grub_xnu_cmdline, GRUB_VERIFY_KERNEL_CMDLINE);
   if (err)
-    return err;
+    {
+      grub_xnu_unload ();
+      return err;
+    }
 
 #if defined (__i386) && !defined (GRUB_MACHINE_EFI)
   err = grub_efiemu_autocore ();
   if (err)
-    return err;
+    {
+      grub_xnu_unload ();
+      return err;
+    }
 #endif
 
   grub_loader_set (grub_xnu_boot, grub_xnu_unload, 0);
@@ -503,7 +512,10 @@ grub_cmd_xnu_kernel64 (grub_command_t cmd __attribute__ ((unused)),
 
   grub_xnu_relocator = grub_relocator_new ();
   if (!grub_xnu_relocator)
-    return grub_errno;
+    {
+      grub_macho_close (macho);
+      return grub_errno;
+    }
   grub_xnu_heap_target_start = startcode;
   err = grub_xnu_heap_malloc (endcode - startcode, &loadaddr,
 			      &loadaddr_target);
@@ -562,12 +574,18 @@ grub_cmd_xnu_kernel64 (grub_command_t cmd __attribute__ ((unused)),
 
   err = grub_verify_string (grub_xnu_cmdline, GRUB_VERIFY_KERNEL_CMDLINE);
   if (err)
-    return err;
+    {
+      grub_xnu_unload ();
+      return err;
+    }
 
 #if defined (__i386) && !defined (GRUB_MACHINE_EFI)
   err = grub_efiemu_autocore ();
   if (err)
-    return err;
+    {
+      grub_xnu_unload ();
+      return err;
+    }
 #endif
 
   grub_loader_set (grub_xnu_boot, grub_xnu_unload, 0);
