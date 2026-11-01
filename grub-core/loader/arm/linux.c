@@ -359,10 +359,13 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   int size;
   grub_err_t err;
   grub_file_t file;
-  grub_dl_ref (my_mod);
 
   if (argc == 0)
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
+
+  grub_dl_ref (my_mod);
+
+  grub_loader_unset ();
 
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_LINUX_KERNEL);
   if (!file)
