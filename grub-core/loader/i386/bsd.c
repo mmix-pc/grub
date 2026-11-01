@@ -1470,6 +1470,7 @@ grub_bsd_load (int argc, char *argv[], int type)
   grub_loader_unset ();
 
   kernel_type = type;
+  is_64bit = 0;
 
   grub_memset (&openbsd_ramdisk, 0, sizeof (openbsd_ramdisk));
 
