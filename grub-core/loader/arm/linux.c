@@ -376,15 +376,10 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   if (err)
     goto fail;
 
-  grub_loader_set (linux_boot, linux_unload, 0);
-
   size = grub_loader_cmdline_size (argc, argv);
   linux_args = grub_malloc (size + sizeof (LINUX_IMAGE));
   if (!linux_args)
-    {
-      grub_loader_unset();
-      goto fail;
-    }
+    goto fail;
 
   /* Create kernel command line.  */
   grub_memcpy (linux_args, LINUX_IMAGE, sizeof (LINUX_IMAGE));
@@ -394,9 +389,13 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   if (err)
     goto fail;
 
+  grub_loader_set (linux_boot, linux_unload, 0);
+
   return GRUB_ERR_NONE;
 
 fail:
+  grub_free (linux_args);
+  linux_args = NULL;
   grub_dl_unref (my_mod);
   return grub_errno;
 }
