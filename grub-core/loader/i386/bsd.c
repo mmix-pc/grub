@@ -1613,6 +1613,7 @@ static grub_err_t
 grub_cmd_openbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 {
   grub_uint32_t bootdev;
+  struct grub_openbsd_bootarg_console serial;
 
   bootflags = grub_bsd_parse_flags (ctxt->state, openbsd_flags);
 
@@ -1647,14 +1648,13 @@ grub_cmd_openbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
   else
     bootdev = 0;
 
+  grub_memset (&serial, 0, sizeof (serial));
+
   if (ctxt->state[OPENBSD_SERIAL_ARG].set)
     {
-      struct grub_openbsd_bootarg_console serial;
       const char *ptr;
       unsigned port = 0;
       unsigned speed = 9600;
-
-      grub_memset (&serial, 0, sizeof (serial));
 
       if (ctxt->state[OPENBSD_SERIAL_ARG].arg)
 	{
@@ -1679,28 +1679,33 @@ grub_cmd_openbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
       serial.device = (GRUB_OPENBSD_COM_MAJOR << 8) | port;
       serial.speed = speed;
       serial.addr = grub_ns8250_hw_get_port (port);
-
-      grub_bsd_add_meta (OPENBSD_BOOTARG_CONSOLE, &serial, sizeof (serial));
       bootflags |= OPENBSD_RB_SERCONS;
     }
   else
     {
-      struct grub_openbsd_bootarg_console serial;
-
-      grub_memset (&serial, 0, sizeof (serial));
       serial.device = (GRUB_OPENBSD_VGA_MAJOR << 8);
       serial.addr = 0xffffffff;
-      grub_bsd_add_meta (OPENBSD_BOOTARG_CONSOLE, &serial, sizeof (serial));
       bootflags &= ~OPENBSD_RB_SERCONS;
     }
 
-  if (grub_bsd_load (argc, argv, KERNEL_TYPE_OPENBSD) == GRUB_ERR_NONE)
+  if (grub_bsd_load (argc, argv, KERNEL_TYPE_OPENBSD) != GRUB_ERR_NONE)
+    return grub_errno;
+
+  /*
+   * Added after grub_bsd_load(), which frees the tags of the previous
+   * kernel.
+   */
+  if (grub_bsd_add_meta (OPENBSD_BOOTARG_CONSOLE, &serial,
+			 sizeof (serial)) != GRUB_ERR_NONE)
     {
-      grub_loader_set (grub_openbsd_boot, grub_bsd_unload, 0);
-      openbsd_root = bootdev;
+      grub_bsd_unload ();
+      return grub_errno;
     }
 
-  return grub_errno;
+  grub_loader_set (grub_openbsd_boot, grub_bsd_unload, 0);
+  openbsd_root = bootdev;
+
+  return GRUB_ERR_NONE;
 }
 
 static grub_err_t
