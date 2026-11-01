@@ -60,7 +60,7 @@ grub_xnu_resume (char *imagename)
   file = grub_file_open (imagename, GRUB_FILE_TYPE_XNU_HIBERNATE_IMAGE
 			 | GRUB_FILE_TYPE_NO_DECOMPRESS);
   if (! file)
-    return 0;
+    return grub_errno;
 
   /* Read the header. */
   if (grub_file_read (file, &hibhead, sizeof (hibhead))
