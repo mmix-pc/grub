@@ -1508,7 +1508,7 @@ grub_bsd_load (int argc, char *argv[])
 fail:
 
   if (grub_errno != GRUB_ERR_NONE)
-    grub_dl_unref (my_mod);
+    grub_bsd_unload ();
 
   return grub_errno;
 }
@@ -1550,11 +1550,11 @@ grub_cmd_freebsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 					      kern_start,
 					      kern_end - kern_start);
 	  if (err)
-	    return err;
+	    goto fail;
 
 	  file = grub_file_open (argv[0], GRUB_FILE_TYPE_BSD_KERNEL);
 	  if (! file)
-	    return grub_errno;
+	    goto fail;
 
 	  if (is_64bit)
 	    err = grub_freebsd_load_elf_meta64 (relocator, file, argv[0],
@@ -1563,22 +1563,22 @@ grub_cmd_freebsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 	    err = grub_freebsd_load_elf_meta32 (relocator, file, argv[0],
 						&kern_end);
 	  if (err)
-	    return err;
+	    goto fail;
 
 	  err = grub_bsd_add_meta (FREEBSD_MODINFO_METADATA |
 				   FREEBSD_MODINFOMD_HOWTO, &data, 4);
 	  if (err)
-	    return err;
+	    goto fail;
 
 	  err = grub_bsd_add_meta (FREEBSD_MODINFO_METADATA |
 				       FREEBSD_MODINFOMD_ENVP, &data, len);
 	  if (err)
-	    return err;
+	    goto fail;
 
 	  err = grub_bsd_add_meta (FREEBSD_MODINFO_METADATA |
 				   FREEBSD_MODINFOMD_KERNEND, &data, len);
 	  if (err)
-	    return err;
+	    goto fail;
 	}
       grub_bsd_get_device (&freebsd_biosdev, &unit, &slice, &part);
       freebsd_zfsguid = 0;
@@ -1591,6 +1591,10 @@ grub_cmd_freebsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
       grub_loader_set (grub_freebsd_boot, grub_bsd_unload, 0);
     }
 
+  return grub_errno;
+
+fail:
+  grub_bsd_unload ();
   return grub_errno;
 }
 
@@ -1713,14 +1717,14 @@ grub_cmd_netbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 
 	  file = grub_file_open (argv[0], GRUB_FILE_TYPE_BSD_KERNEL);
 	  if (! file)
-	    return grub_errno;
+	    goto fail;
 
 	  if (is_64bit)
 	    err = grub_netbsd_load_elf_meta64 (relocator, file, argv[0], &kern_end);
 	  else
 	    err = grub_netbsd_load_elf_meta32 (relocator, file, argv[0], &kern_end);
 	  if (err)
-	    return err;
+	    goto fail;
 	}
 
       {
@@ -1767,14 +1771,14 @@ grub_cmd_netbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 	      else
 		serial.addr = grub_strtoul (ptr, &ptr, 0);
 	      if (grub_errno)
-		return grub_errno;
+		goto fail;
 
 	      if (*ptr == ',')
 		{
 		  ptr++;
 		  serial.speed = grub_strtoul (ptr, &ptr, 0);
 		  if (grub_errno)
-		    return grub_errno;
+		    goto fail;
 		}
 	    }
 
@@ -1795,6 +1799,10 @@ grub_cmd_netbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
       grub_loader_set (grub_netbsd_boot, grub_bsd_unload, 0);
     }
 
+  return grub_errno;
+
+fail:
+  grub_bsd_unload ();
   return grub_errno;
 }
 
