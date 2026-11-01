@@ -1492,6 +1492,9 @@ grub_cmd_xnu_resume (grub_command_t cmd __attribute__ ((unused)),
   if (argc != 1)
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
+  grub_loader_unset ();
+  grub_xnu_unload ();
+
   return grub_xnu_resume (args[0]);
 }
 #endif
