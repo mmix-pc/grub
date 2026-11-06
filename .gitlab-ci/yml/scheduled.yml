@@ -5,6 +5,7 @@ trigger-build-clang:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "api"
 
 trigger-build-windows:
   stage: scheduled
@@ -13,6 +14,7 @@ trigger-build-windows:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "api"
 
 trigger-x86_64-efi-check:
   stage: scheduled
@@ -24,6 +26,7 @@ trigger-x86_64-efi-check:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "api"
 
 trigger-aarch64-linux-gnu-efi-check:
   stage: scheduled
@@ -35,6 +38,7 @@ trigger-aarch64-linux-gnu-efi-check:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "api"
 
 trigger-x86_64-efi-coverity-scan:
   stage: scheduled
@@ -48,4 +52,4 @@ trigger-x86_64-efi-coverity-scan:
   rules:
     - if: $CI_PIPELINE_SOURCE == "schedule"
     - if: $CI_PIPELINE_SOURCE == "web"
-
+    - if: $CI_PIPELINE_SOURCE == "api"
