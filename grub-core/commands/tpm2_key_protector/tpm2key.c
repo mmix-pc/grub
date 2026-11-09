@@ -39,6 +39,11 @@ asn1_allocate_and_read (asn1_node node, const char *name, void **content, grub_s
     return ASN1_MEM_ERROR;
 
   ret = asn1_read_value (node, name, NULL, &tmpstr_size);
+  if (!tmpstr_size) {
+    *content_size = 0;
+    return ASN1_SUCCESS;
+  }
+
   if (ret != ASN1_MEM_ERROR)
     return ret;
 
@@ -108,7 +113,7 @@ asn1_read_uint32 (asn1_node node, const char *name, grub_uint32_t *out)
 }
 
 grub_err_t
-grub_tpm2key_start_parsing (asn1_node *parsed_tpm2key, void *data, grub_size_t size)
+grub_tpm2key_start_parsing (asn1_node *parsed_tpm2key, void *data, grub_size_t size, bool *auth)
 {
   asn1_node tpm2key;
   asn1_node tpm2key_asn1 = NULL;
@@ -161,8 +166,11 @@ grub_tpm2key_start_parsing (asn1_node *parsed_tpm2key, void *data, grub_size_t s
   ret = asn1_allocate_and_read (tpm2key, "emptyAuth", &empty_auth, &empty_auth_size);
   if (ret != ASN1_SUCCESS || grub_strncmp ("TRUE", empty_auth, empty_auth_size) != 0)
     {
-      err = grub_error (GRUB_ERR_BAD_ARGUMENT, "emptyAuth not TRUE");
-      goto error;
+        *auth = false;
+    }
+  else
+    {
+        *auth = true;
     }
 
   /* 'secret' should not be in a sealed key */
