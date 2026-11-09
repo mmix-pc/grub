@@ -1644,14 +1644,15 @@ grub_btrfs_extent_read (struct grub_btrfs_data *data,
 	      err = next (data, &desc, &elemaddr, &elemsize, &key_out);
 	      if (err < 0)
 		return -1;
-	      /* No next item for the inode, we hit the end. */
-	      if (err == 0 || key_out.object_id != ino ||
-		  key_out.type != GRUB_BTRFS_ITEM_TYPE_EXTENT_ITEM)
-		      return pos - pos0;
-
-	      csize = grub_le_to_cpu64 (key_out.offset) - pos;
-	      if (csize > len)
-		      csize = len;
+	      /* An implicit hole can extend from the last extent to EOF. */
+	      csize = len;
+	      if (err != 0 && key_out.object_id == ino &&
+		  key_out.type == GRUB_BTRFS_ITEM_TYPE_EXTENT_ITEM)
+		{
+		  csize = grub_le_to_cpu64 (key_out.offset) - pos;
+		  if (csize > len)
+		    csize = len;
+		}
 
 	      grub_memset (buf, 0, csize);
 	      buf += csize;

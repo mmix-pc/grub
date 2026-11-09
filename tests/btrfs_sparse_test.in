@@ -1,0 +1,44 @@
+#!@BUILD_SHEBANG@
+
+set -eu
+
+command -v mkfs.btrfs >/dev/null 2>&1 || exit 77
+
+tempdir=$(mktemp -d "${TMPDIR:-/tmp}/grub-btrfs-sparse.XXXXXX")
+trap 'rm -rf -- "$tempdir"' EXIT HUP INT TERM
+mkdir "$tempdir/root"
+
+python3 - "$tempdir/root" <<'PY'
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+with (root / 'trailing').open('wb') as f:
+    f.write(b'A' * 4096)
+    f.truncate(4608)
+(root / 'dense').write_bytes(b'A' * 4096 + bytes(512))
+with (root / 'middle').open('wb') as f:
+    f.write(b'A' * 4096)
+    f.seek(8192)
+    f.write(b'B' * 4096)
+(root / 'zeros').write_bytes(bytes(512))
+PY
+
+# The two images distinguish implicit NO_HOLES extents from explicit holes.
+for feature in no-holes '^no-holes'; do
+    image="$tempdir/$feature.img"
+    truncate -s 128M "$image"
+    mkfs.btrfs -f -O "$feature" -m single -d single \
+        -r "$tempdir/root" "$image" > "$tempdir/mkfs.log" 2>&1
+
+    for name in dense middle trailing; do
+        "@builddir@/grub-fstest" "$image" cp "/$name" "$tempdir/read"
+        # Compare full contents, since grub-fstest can silently return a prefix.
+        cmp "$tempdir/root/$name" "$tempdir/read"
+    done
+
+    # A read starting inside the trailing hole must return the requested zeros.
+    "@builddir@/grub-fstest" --skip=4096 --length=512 \
+        "$image" cp /trailing "$tempdir/read"
+    cmp "$tempdir/root/zeros" "$tempdir/read"
+done
