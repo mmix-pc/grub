@@ -66,11 +66,29 @@ escape_of_path (const char *orig_path)
   return new_path;
 }
 
+/* Linux names NVMe namespaces nvme<controller>n<namespace>, optionally
+   followed by p<partition>.  Firmware enumerates the controllers in roughly
+   the same order as the kernel, so use the controller index as the drive
+   number.  Like the guesses for other disk types this is only a hint: search
+   verifies the file system UUID and falls back to scanning all devices.  */
+static int
+guess_nvme_drive (const char *name, unsigned int *num)
+{
+  unsigned int ctrl, ns;
+
+  if (sscanf (name, "nvme%un%u", &ctrl, &ns) != 2)
+    return 0;
+
+  *num = ctrl;
+  return 1;
+}
+
 char *
 grub_util_guess_bios_drive (const char *orig_path)
 {
   char *canon;
   const char *ptr;
+  unsigned int nvme_num;
   canon = grub_canonicalize_file_name (orig_path);
   if (!canon)
     return NULL;
@@ -90,6 +108,11 @@ grub_util_guess_bios_drive (const char *orig_path)
       int num = atoi (ptr + 2);
       free (canon);
       return xasprintf ("fd%d", num);
+    }
+  if (guess_nvme_drive (ptr, &nvme_num))
+    {
+      free (canon);
+      return xasprintf ("hd%u", nvme_num);
     }
   free (canon);
   return NULL;
@@ -100,6 +123,7 @@ grub_util_guess_efi_drive (const char *orig_path)
 {
   char *canon;
   const char *ptr;
+  unsigned int nvme_num;
   canon = grub_canonicalize_file_name (orig_path);
   if (!canon)
     return NULL;
@@ -119,6 +143,11 @@ grub_util_guess_efi_drive (const char *orig_path)
       int num = atoi (ptr + 2);
       free (canon);
       return xasprintf ("fd%d", num);
+    }
+  if (guess_nvme_drive (ptr, &nvme_num))
+    {
+      free (canon);
+      return xasprintf ("hd%u", nvme_num);
     }
   free (canon);
   return NULL;
