@@ -76,8 +76,13 @@ RUST_CFG = --cfg 'grub_cpu="$(target_cpu)"' --cfg 'grub_platform="$(platform)"'
 # accepts together with -Qunused-arguments from TARGET_CFLAGS.
 RUST_LINK_R = $(TARGET_CC) $(TARGET_CFLAGS) $(CFLAGS_MODULE) $(TARGET_LDFLAGS) $(LDFLAGS_MODULE)
 RUST_OBJCOPY = $(TARGET_OBJCOPY)
-# Only the host tools have modules built in, see Makefile.am.
+# grub-emu has all modules built in and calls grub_<module>_init (), see
+# genemuinit.sh.
+if COND_emu
+RUST_LINK_BUILTIN = -Wl,-u,grub_rust_module_init_builtin -Wl,-u,grub_rust_module_fini_builtin
+else
 RUST_LINK_BUILTIN =
+endif
 include $(top_srcdir)/conf/Makefile.rust
 endif
 EXTRA_DIST += rust/README rust/grub/abi.rs rust/grub/command.rs \

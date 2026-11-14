@@ -32,23 +32,30 @@ template="Hello from Rust!
 Hello, Alice!
 Hello, Alice and Bob!
 Hello, Alice, Bob and Carol!
-error: name too long.
-error: can't find command \`rust_hello'.
-Hello, again!"
+error: name too long."
 
-# rust_hello is not loaded explicitly: this checks command.lst.  After rmmod
-# the command must be gone: if unregistering did not work, GRUB would jump into
-# the freed module and crash instead.  Loading the module again checks that
-# its state is set up again from scratch.
+# rust_hello is not loaded explicitly: this checks command.lst.
 commands="rust_hello
 rust_hello Alice
 rust_hello Alice Bob
 rust_hello Alice Bob Carol
-rust_hello ThisNameIsLongerThanThirtyTwoBytes
+rust_hello ThisNameIsLongerThanThirtyTwoBytes"
+
+# After rmmod the command must be gone: if unregistering did not work, GRUB
+# would jump into the freed module and crash instead.  Loading the module
+# again checks that its state is set up again from scratch.  grub-emu has all
+# modules built in, so they cannot be unloaded there (tests/rust_unit_test
+# covers this instead).
+if [ "${grub_modinfo_platform}" != emu ]; then
+    template="$template
+error: can't find command \`rust_hello'.
+Hello, again!"
+    commands="$commands
 rmmod hello_rust
 rust_hello again
 insmod hello_rust
 rust_hello again"
+fi
 
 output="$(echo "$commands" | @builddir@/grub-shell)"
 

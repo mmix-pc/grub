@@ -703,8 +703,8 @@ def is_platform_independent(defn):
 # - the entry points grub_rust_module_init and grub_rust_module_fini
 #   (grub::module!), which are renamed to grub_mod_init and grub_mod_fini and
 #   made local like the static functions defined by GRUB_MOD_INIT/FINI in C,
-# - the entry points used when modules are built into an executable (the host
-#   tools), grub_rust_module_init_builtin and
+# - the entry points used when modules are built into an executable (grub-emu,
+#   the host tools), grub_rust_module_init_builtin and
 #   grub_rust_module_fini_builtin, which are renamed to grub_<name>_init and
 #   grub_<name>_fini.  They are only defined there, and RUST_LINK_BUILTIN
 #   keeps them,

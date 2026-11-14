@@ -100,7 +100,7 @@ impl<T: Module> State<T> {
 ///   loader calls.
 /// * `grub_rust_module_init_builtin` and `grub_rust_module_fini_builtin` are
 ///   renamed to `grub_<module>_init` and `grub_<module>_fini`, which are called
-///   when the module is built into an executable: the host tools.
+///   when the module is built into an executable: grub-emu and the host tools.
 ///   They are only defined there.
 #[macro_export]
 macro_rules! module {
@@ -136,7 +136,7 @@ macro_rules! module {
         }
 
         $crate::grub_abi_fn! {
-            #[cfg(grub_util)]
+            #[cfg(any(grub_util, grub_platform = "emu"))]
             #[unsafe(no_mangle)]
             #[doc(hidden)]
             pub unsafe fn grub_rust_module_init_builtin[]() -> () {
@@ -147,7 +147,7 @@ macro_rules! module {
         }
 
         $crate::grub_abi_fn! {
-            #[cfg(grub_util)]
+            #[cfg(any(grub_util, grub_platform = "emu"))]
             #[unsafe(no_mangle)]
             #[doc(hidden)]
             pub unsafe fn grub_rust_module_fini_builtin[]() -> () {
