@@ -24,6 +24,20 @@ CCASFLAGS_PROGRAM += $(CCASFLAGS_GNULIB)
 
 include $(srcdir)/Makefile.util.am
 
+# Rust code linked into the host tools, see grub-core/rust/README.  The rules
+# are in conf/Makefile.rust.
+if COND_RUST_UTIL
+RUST_BUILD_TARGET = $(RUST_HOST_TARGET)
+RUST_BUILD_FLAGS =
+RUST_CFG = --cfg grub_util
+# -r and not -Wl,-r, so that compilers defaulting to PIE do not pass -pie.
+RUST_LINK_R = $(CC) $(LDFLAGS) -nostdlib -r
+RUST_OBJCOPY = $(OBJCOPY)
+# The host tools call grub_<module>_init (), see geninit.sh.
+RUST_LINK_BUILTIN = -Wl,-u,grub_rust_module_init_builtin -Wl,-u,grub_rust_module_fini_builtin
+include $(top_srcdir)/conf/Makefile.rust
+endif
+
 check_SCRIPTS = $(check_SCRIPTS_native) $(check_SCRIPTS_nonnative)
 check_PROGRAMS = $(check_PROGRAMS_native) $(check_PROGRAMS_nonnative)
 TESTS = $(check_SCRIPTS) $(check_PROGRAMS)
@@ -51,8 +65,10 @@ libgrub.pp: config-util.h grub_script.tab.h grub_script.yy.h $(libgrubmods_a_SOU
 	  -D'GRUB_MOD_INIT(x)=@MARKER@x@' $^ > $@ || (rm -f $@; exit 1)
 CLEANFILES += libgrub.pp
 
+# Rust modules have no GRUB_MOD_INIT in C sources, see gentpl.py.
 libgrub_a_init.lst: libgrub.pp
-	cat $< | grep '^@MARKER@' | sed 's/@MARKER@\(.*\)@/\1/g' | sort -u > $@ || (rm -f $@; exit 1)
+	(cat $< | grep '^@MARKER@' | sed 's/@MARKER@\(.*\)@/\1/g'; \
+	 for m in $(libgrubmods_a_RUST_MODULES); do echo $$m; done) | sort -u > $@ || (rm -f $@; exit 1)
 CLEANFILES += libgrub_a_init.lst
 
 libgrub_a_init.c: libgrub_a_init.lst $(top_srcdir)/geninit.sh
@@ -66,7 +82,8 @@ grub_fstest.pp: config-util.h $(grub_fstest_SOURCES)
 CLEANFILES += grub_fstest.pp
 
 grub_fstest_init.lst: libgrub.pp grub_fstest.pp
-	cat $^ | grep '^@MARKER@' | sed 's/@MARKER@\(.*\)@/\1/g' | sort -u > $@ || (rm -f $@; exit 1)
+	(cat $^ | grep '^@MARKER@' | sed 's/@MARKER@\(.*\)@/\1/g'; \
+	 for m in $(libgrubmods_a_RUST_MODULES); do echo $$m; done) | sort -u > $@ || (rm -f $@; exit 1)
 CLEANFILES += grub_fstest_init.lst
 
 grub_fstest_init.c: grub_fstest_init.lst $(top_srcdir)/geninit.sh

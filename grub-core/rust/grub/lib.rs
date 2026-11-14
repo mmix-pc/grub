@@ -39,6 +39,7 @@ pub mod cstr;
 pub mod dl;
 pub mod err;
 pub mod ffi;
+#[cfg(not(grub_util))]
 mod libc;
 pub mod mm;
 mod panic;

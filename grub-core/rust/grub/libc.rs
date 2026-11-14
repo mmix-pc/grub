@@ -10,6 +10,8 @@
 //! kernel and used directly.  The functions here are linked into each module
 //! which needs them and made local to the module by the build system, so they
 //! never conflict with anything else.
+//!
+//! The host tools use the C library, which has all of them.
 
 use core::ffi::{c_char, c_int, c_void};
 

@@ -2706,6 +2706,11 @@ AC_SUBST([FUZZING_LDFLAGS])
 # model and ABI as the C code of the target.  This requires RUSTC_BOOTSTRAP=1,
 # the same approach as used by the Linux kernel, so a distribution-packaged
 # stable rustc is sufficient.
+#
+# Rust is used for two things, which are checked separately:
+# - modules for the target platform (COND_RUST),
+# - the same code linked into the host tools, e.g. file system drivers in
+#   grub-fstest, and host unit tests (COND_RUST_UTIL, GRUB_RUST_UTIL).
 AC_ARG_ENABLE([rust],
 	      [AS_HELP_STRING([--enable-rust],
                              [build GRUB modules written in Rust (default=no)])],
@@ -2719,50 +2724,13 @@ AC_ARG_WITH([rust-src],
 rust_excuse=
 RUST_TARGET=
 RUST_TARGET_FLAGS=
+RUST_HOST_TARGET=
 RUST_WERROR=
 if test x"$enable_rust" = xno ; then
   rust_excuse="explicitly disabled"
 fi
 
-if test x"$rust_excuse" = x ; then
-  case "$target_cpu"-"$platform" in
-    *-emu)
-      rust_excuse="not supported on emu" ;;
-    x86_64-*)
-      # Matches -mcmodel=large -mno-red-zone -mno-mmx -mno-sse.
-      RUST_TARGET=x86_64-unknown-none
-      RUST_TARGET_FLAGS="-C code-model=large -C relocation-model=static" ;;
-    i386-*)
-      # Rust has no i386 bare metal target; the i586 one is the closest match
-      # and does not use SSE.  Only static relocations are used.
-      RUST_TARGET=i586-unknown-linux-gnu
-      RUST_TARGET_FLAGS="-C relocation-model=static" ;;
-    arm64-efi)
-      # Matches -mgeneral-regs-only.  Like clang, LLVM would use movz/movk
-      # sequences for the large code model, which the module loader does not
-      # support.  PIC code accesses external symbols through the GOT instead,
-      # like the C code built with clang (see -fPIC above).
-      RUST_TARGET=aarch64-unknown-none-softfloat
-      RUST_TARGET_FLAGS="-C relocation-model=pic" ;;
-    *)
-      rust_excuse="no Rust target for $target_cpu-$platform" ;;
-  esac
-fi
-
-if test x"$rust_excuse" = x ; then
-  # On i386 the C code is built with -mregparm=3 -mrtd (except with clang
-  # and on EFI).  -Zregparm makes Rust use the same register convention, and
-  # the "grub_abi_rtd" cfg makes the bindings use callee-pops ("stdcall").
-  case " $TARGET_CFLAGS " in
-    *" -mregparm=3 "*)
-      RUST_TARGET_FLAGS="$RUST_TARGET_FLAGS -Zregparm=3" ;;
-  esac
-  case " $TARGET_CFLAGS " in
-    *" -mrtd "*)
-      RUST_TARGET_FLAGS="$RUST_TARGET_FLAGS --cfg grub_abi_rtd" ;;
-  esac
-fi
-
+# Checks common to the target and the host.
 if test x"$rust_excuse" = x ; then
   AC_CHECK_PROGS([RUSTC], [rustc])
   if test x"$RUSTC" = x ; then
@@ -2799,31 +2767,101 @@ if test x"$rust_excuse" = x ; then
   fi
 fi
 
-if test x"$rust_excuse" = x ; then
+# Target platform.
+rust_target_excuse="$rust_excuse"
+if test x"$rust_target_excuse" = x ; then
+  case "$target_cpu"-"$platform" in
+    *-emu)
+      rust_target_excuse="not supported on emu" ;;
+    x86_64-*)
+      # Matches -mcmodel=large -mno-red-zone -mno-mmx -mno-sse.
+      RUST_TARGET=x86_64-unknown-none
+      RUST_TARGET_FLAGS="-C code-model=large -C relocation-model=static" ;;
+    i386-*)
+      # Rust has no i386 bare metal target; the i586 one is the closest match
+      # and does not use SSE.  Only static relocations are used.
+      RUST_TARGET=i586-unknown-linux-gnu
+      RUST_TARGET_FLAGS="-C relocation-model=static" ;;
+    arm64-efi)
+      # Matches -mgeneral-regs-only.  Like clang, LLVM would use movz/movk
+      # sequences for the large code model, which the module loader does not
+      # support.  PIC code accesses external symbols through the GOT instead,
+      # like the C code built with clang (see -fPIC above).
+      RUST_TARGET=aarch64-unknown-none-softfloat
+      RUST_TARGET_FLAGS="-C relocation-model=pic" ;;
+    *)
+      rust_target_excuse="no Rust target for $target_cpu-$platform" ;;
+  esac
+fi
+
+if test x"$rust_target_excuse" = x ; then
+  # On i386 the C code is built with -mregparm=3 -mrtd (except with clang
+  # and on EFI).  -Zregparm makes Rust use the same register convention, and
+  # the "grub_abi_rtd" cfg makes the bindings use callee-pops ("stdcall").
+  case " $TARGET_CFLAGS " in
+    *" -mregparm=3 "*)
+      RUST_TARGET_FLAGS="$RUST_TARGET_FLAGS -Zregparm=3" ;;
+  esac
+  case " $TARGET_CFLAGS " in
+    *" -mrtd "*)
+      RUST_TARGET_FLAGS="$RUST_TARGET_FLAGS --cfg grub_abi_rtd" ;;
+  esac
+
   AC_MSG_CHECKING([whether rustc supports $RUST_TARGET])
   if $RUSTC --print target-list 2>/dev/null | grep -qx "$RUST_TARGET"; then
     AC_MSG_RESULT([yes])
   else
     AC_MSG_RESULT([no])
-    rust_excuse="rustc does not support $RUST_TARGET"
+    rust_target_excuse="rustc does not support $RUST_TARGET"
   fi
 fi
 
-if test x"$enable_rust" = xyes && test x"$rust_excuse" != x ; then
-  AC_MSG_ERROR([Rust support was explicitly requested but can't be enabled ($rust_excuse)])
+# Host tools.  The host target of rustc is used, so this only works when the
+# host tools are built for the build machine.
+rust_util_excuse="$rust_excuse"
+if test x"$rust_util_excuse" = x && test "x$cross_compiling" = xyes ; then
+  rust_util_excuse="not supported when cross-compiling the host tools"
 fi
-if test x"$rust_excuse" = x ; then
-  enable_rust=yes
-  if test x"$enable_werror" != xno ; then
-    RUST_WERROR="-D warnings"
+if test x"$rust_util_excuse" = x ; then
+  AC_MSG_CHECKING([for the Rust target of the host tools])
+  RUST_HOST_TARGET=`$RUSTC -vV 2>/dev/null | sed -n 's/^host: //p'`
+  AC_MSG_RESULT([$RUST_HOST_TARGET])
+  if test x"$RUST_HOST_TARGET" = x ; then
+    rust_util_excuse="cannot determine the host target of rustc"
   fi
+fi
+if test x"$rust_util_excuse" = x ; then
+  AC_CHECK_TOOL([OBJCOPY], [objcopy])
+  if test x"$OBJCOPY" = x ; then
+    rust_util_excuse="objcopy not found"
+  fi
+fi
+
+# --enable-rust requires the Rust modules.  Rust in the host tools is only
+# used when possible: it is not when cross-compiling them, for example.
+if test x"$enable_rust" = xyes && test x"$rust_target_excuse" != x ; then
+  AC_MSG_ERROR([Rust support was explicitly requested but can't be enabled ($rust_target_excuse)])
+fi
+if test x"$rust_target_excuse" = x ; then
+  enable_rust=yes
 else
   enable_rust=no
+fi
+if test x"$rust_util_excuse" = x ; then
+  enable_rust_util=yes
+  AC_DEFINE([GRUB_RUST_UTIL], [1],
+	    [Define to 1 if Rust code is linked into the host tools.])
+else
+  enable_rust_util=no
+fi
+if test x"$enable_werror" != xno ; then
+  RUST_WERROR="-D warnings"
 fi
 RUST_LIB_SRC="$rust_lib_src"
 AC_SUBST([RUST_LIB_SRC])
 AC_SUBST([RUST_TARGET])
 AC_SUBST([RUST_TARGET_FLAGS])
+AC_SUBST([RUST_HOST_TARGET])
 AC_SUBST([RUST_WERROR])
 
 TARGET_CPP="$TARGET_CC -E"
@@ -2940,6 +2978,7 @@ AM_CONDITIONAL([COND_HAVE_EXEC], [test "x$have_exec" = xy])
 AM_CONDITIONAL([COND_HAVE_PCI], [test "x$have_pci" = xy])
 AM_CONDITIONAL([COND_FUZZING], [test x"$enable_fuzzing" = xyes])
 AM_CONDITIONAL([COND_RUST], [test x$enable_rust = xyes])
+AM_CONDITIONAL([COND_RUST_UTIL], [test x$enable_rust_util = xyes])
 
 test "x$prefix" = xNONE && prefix="$ac_default_prefix"
 test "x$exec_prefix" = xNONE && exec_prefix="${prefix}"
@@ -3105,7 +3144,12 @@ fi
 if test x"$enable_rust" = xyes ; then
 echo "With Rust modules: Yes ($RUST_TARGET)"
 else
-echo "With Rust modules: No ($rust_excuse)"
+echo "With Rust modules: No ($rust_target_excuse)"
+fi
+if test x"$enable_rust_util" = xyes ; then
+echo "With Rust in host tools: Yes ($RUST_HOST_TARGET)"
+else
+echo "With Rust in host tools: No ($rust_util_excuse)"
 fi
 echo "*******************************************************"
 ]

@@ -1840,10 +1840,16 @@ Rust code in GRUB reports errors with @code{grub::Error}, the equivalent of
 only allocate memory with fallible functions, since out of memory conditions
 are errors to be handled, like in C.
 
+Rust code can also be linked into the host tools, e.g. a file system driver
+into @command{grub-fstest}, by listing the crate with @code{rust} in a library
+of @file{Makefile.util.def}.  This uses the host target of rustc and is not
+available when the host tools are cross-compiled.
+
 Rust code follows the coding style described in @ref{Rust Coding Style}.
 
 See @file{grub-core/rust/README} for details, and @file{grub-core/hello_rust}
-for an example module, which is tested by @file{tests/rust_hello_test}.
+for an example module, which is tested by @file{tests/rust_hello_test} on the
+target and by @file{tests/rust_unit_test} in a host program.
 
 @node Error Handling
 @chapter Error Handling

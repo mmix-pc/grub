@@ -66,82 +66,19 @@ rs_decoder.h: $(srcdir)/lib/reed_solomon.c
 
 CLEANFILES += grub_script.yy.c grub_script.yy.h
 
-# Rust support.  See rust/README for an overview.
-#
-# The Rust "core", "compiler_builtins" and "alloc" crates are built from
-# source, once per build directory, with the code model and ABI of the target
-# (e.g. -C code-model=large on x86_64, -Zregparm=3 on i386-pc).  The "grub"
-# crate contains the bindings to the GRUB kernel.  Each Rust module crate is
-# then compiled into a staticlib with full LTO, so that only the code which is
-# actually used ends up in the module.  RUSTC_BOOTSTRAP=1 is needed to build
-# the standard library crates and to use target specific flags like -Zregparm.
+# Rust support, see rust/README.  The rules are in conf/Makefile.rust.
 if COND_RUST
-# rustc would complain about the jobserver of make, which is not passed on.
-RUSTC_ENV = MAKEFLAGS= RUSTC_BOOTSTRAP=1
-RUST_LIBDIR = rust-lib
-# Paths are remapped to keep build directories out of the binaries (they are
-# used in panic and error messages and debug information).
-RUSTFLAGS_COMMON = --edition=2024 --target $(RUST_TARGET) $(RUST_TARGET_FLAGS) \
-	--sysroot=/dev/null -L dependency=$(RUST_LIBDIR) \
-	-C panic=abort -C opt-level=s \
-	--remap-path-prefix=$(abs_top_srcdir)/= \
-	--remap-path-prefix=$(RUST_LIB_SRC)=rust/library
-RUSTFLAGS_GRUB = $(RUSTFLAGS_COMMON) -C debuginfo=2 $(RUST_WERROR) \
-	--cfg 'grub_cpu="$(target_cpu)"' --cfg 'grub_platform="$(platform)"' \
-	--check-cfg 'cfg(grub_abi_rtd)' \
-	--check-cfg 'cfg(grub_cpu, values(any()))' \
-	--check-cfg 'cfg(grub_platform, values(any()))'
-RUST_SYSROOT_LIBS = $(RUST_LIBDIR)/libcore.rlib \
-	$(RUST_LIBDIR)/libcompiler_builtins.rlib $(RUST_LIBDIR)/liballoc.rlib
-RUST_LIBS = $(RUST_SYSROOT_LIBS) $(RUST_LIBDIR)/libgrub.rlib
-RUST_EXTERNS = --extern core=$(RUST_LIBDIR)/libcore.rlib \
-	--extern compiler_builtins=$(RUST_LIBDIR)/libcompiler_builtins.rlib \
-	--extern alloc=$(RUST_LIBDIR)/liballoc.rlib
-RUSTFLAGS_MODULE = $(RUSTFLAGS_GRUB) $(RUST_EXTERNS) \
-	--extern grub=$(RUST_LIBDIR)/libgrub.rlib -C lto=fat -C codegen-units=1
-
-$(RUST_LIBDIR)/libcore.rlib:
-	@$(MKDIR_P) $(RUST_LIBDIR)
-	$(RUSTC_ENV) $(RUSTC) $(RUSTFLAGS_COMMON) --cap-lints allow \
-	  --crate-type rlib --crate-name core -o $@ \
-	  $(RUST_LIB_SRC)/core/src/lib.rs
-
-# compiler_builtins is never part of LTO.  One codegen unit per intrinsic lets
-# the linker pull in only the intrinsics which are needed.  The memory
-# functions (memcpy() & co.) are not built, the GRUB kernel exports them.
-$(RUST_LIBDIR)/libcompiler_builtins.rlib: $(RUST_LIBDIR)/libcore.rlib
-	$(RUSTC_ENV) $(RUSTC) $(RUSTFLAGS_COMMON) --cap-lints allow \
-	  --crate-type rlib --crate-name compiler_builtins -o $@ \
-	  -C codegen-units=10000 -C debug-assertions=no -C overflow-checks=no \
-	  --cfg 'feature="compiler-builtins"' --cfg 'feature="unmangled-names"' \
-	  --cfg 'feature="arch"' \
-	  --extern core=$(RUST_LIBDIR)/libcore.rlib \
-	  $(RUST_LIB_SRC)/compiler-builtins/compiler-builtins/src/lib.rs
-
-# Only fallible allocations are available: like the C code, Rust code has to
-# handle allocation failures instead of aborting.
-$(RUST_LIBDIR)/liballoc.rlib: $(RUST_LIBDIR)/libcore.rlib $(RUST_LIBDIR)/libcompiler_builtins.rlib
-	$(RUSTC_ENV) $(RUSTC) $(RUSTFLAGS_COMMON) --cap-lints allow \
-	  --crate-type rlib --crate-name alloc -o $@ \
-	  --cfg no_global_oom_handling \
-	  --extern core=$(RUST_LIBDIR)/libcore.rlib \
-	  --extern compiler_builtins=$(RUST_LIBDIR)/libcompiler_builtins.rlib \
-	  $(RUST_LIB_SRC)/alloc/src/lib.rs
-
-$(RUST_LIBDIR)/libgrub.rlib: $(srcdir)/rust/grub/lib.rs $(RUST_SYSROOT_LIBS)
-	$(RUSTC_ENV) $(RUSTC) $(RUSTFLAGS_GRUB) $(RUST_EXTERNS) \
-	  --crate-type rlib --crate-name grub \
-	  --emit link=$@,dep-info=$@.d \
-	  $(srcdir)/rust/grub/lib.rs
-	$(RUST_FIX_DEPS)
-
-# rustc names the dependency file itself as the target of the complete list of
-# dependencies, make needs the real target.
-RUST_FIX_DEPS = sed -e 's|^$@\.d:|$@:|' $@.d > $@.d.tmp && mv $@.d.tmp $@.d
-
--include $(RUST_LIBDIR)/libgrub.rlib.d $(RUST_DEPFILES)
-
-CLEANFILES += $(RUST_LIBS) $(RUST_LIBDIR)/libgrub.rlib.d
+RUST_BUILD_TARGET = $(RUST_TARGET)
+RUST_BUILD_FLAGS = $(RUST_TARGET_FLAGS)
+RUST_CFG = --cfg 'grub_cpu="$(target_cpu)"' --cfg 'grub_platform="$(platform)"'
+# Linked with the same flags as C modules.  The compiler flags
+# are needed as well: e.g. TARGET_LDFLAGS may contain -nopie, which clang only
+# accepts together with -Qunused-arguments from TARGET_CFLAGS.
+RUST_LINK_R = $(TARGET_CC) $(TARGET_CFLAGS) $(CFLAGS_MODULE) $(TARGET_LDFLAGS) $(LDFLAGS_MODULE)
+RUST_OBJCOPY = $(TARGET_OBJCOPY)
+# Only the host tools have modules built in, see Makefile.am.
+RUST_LINK_BUILTIN =
+include $(top_srcdir)/conf/Makefile.rust
 endif
 EXTRA_DIST += rust/README rust/grub/abi.rs rust/grub/command.rs \
 	rust/grub/console.rs rust/grub/cstr.rs rust/grub/dl.rs rust/grub/err.rs \

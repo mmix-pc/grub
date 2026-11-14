@@ -619,12 +619,13 @@ def foreach_enabled_platform(defn, closure):
 #
 def under_platform_specific_conditionals(defn, platform, closure):
     # Modules containing Rust code are only built when Rust is enabled.
-    if 'rust' in defn:
+    rust_module = 'rust' in defn and closure == module
+    if rust_module:
         output("if COND_RUST\n")
     output(foreach_platform_specific_value(defn, platform, "_condition", "condition", lambda cond: "if " + cond + "\n"))
     closure(defn, platform)
     output(foreach_platform_specific_value(defn, platform, "_condition", "condition", lambda cond: "endif " + cond + "\n"))
-    if 'rust' in defn:
+    if rust_module:
         output("endif COND_RUST\n")
 
 def platform_specific_values(defn, platform, suffix, nonetag):
@@ -702,6 +703,11 @@ def is_platform_independent(defn):
 # - the entry points grub_rust_module_init and grub_rust_module_fini
 #   (grub::module!), which are renamed to grub_mod_init and grub_mod_fini and
 #   made local like the static functions defined by GRUB_MOD_INIT/FINI in C,
+# - the entry points used when modules are built into an executable (the host
+#   tools), grub_rust_module_init_builtin and
+#   grub_rust_module_fini_builtin, which are renamed to grub_<name>_init and
+#   grub_<name>_fini.  They are only defined there, and RUST_LINK_BUILTIN
+#   keeps them,
 # - the lines for command.lst and the other lists (grub::command!), in the
 #   .grub_markers section, which is extracted into <name>.rust.markers and
 #   removed from the object.
@@ -709,24 +715,70 @@ def is_platform_independent(defn):
 # All other symbols are made local.  Such modules are only built when Rust is
 # enabled (COND_RUST).
 #
+# The same crates can be linked into the libraries of the host tools, e.g. to
+# use a file system driver in grub-fstest:
+#
+# library = {
+#   name = libgrubmods.a;
+#   rust = grub-core/fs/xfs_rust/lib.rs;
+#   ...
+# };
+#
+# There the crate directory must be named like the module (it gives the name
+# of the entry points), and the Rust objects are only added when Rust is
+# enabled for the host tools (COND_RUST_UTIL).  The names of the modules are
+# collected in <library>_RUST_MODULES for the lists of modules initialized by
+# the host tools.
+#
 def rust_object(defn):
     if 'rust' not in defn:
         return ""
     return defn['name'] + ".rust.o "
 
-def rust_sources(crate):
-    # All .rs files of the crate, relative to grub-core like the crate root.
+def rust_sources(crate, base):
+    # All .rs files of the crate, relative to base like the crate root.
     # gentpl.py runs in the top source directory.
     crate_dir = os.path.dirname(crate)
     sources = []
-    for root, dirs, files in os.walk(os.path.join("grub-core", crate_dir)):
+    for root, dirs, files in os.walk(os.path.join(base, crate_dir)):
         dirs.sort()
         for f in sorted(files):
             if f.endswith(".rs"):
-                sources.append(os.path.relpath(os.path.join(root, f), "grub-core"))
+                sources.append(os.path.relpath(os.path.join(root, f), base))
     if crate not in sources:
         sources.append(crate)
     return sources
+
+def rust_crate_rules(name, crate, base, first):
+    obj = name + ".rust.o"
+    markers = name + ".rust.markers"
+    crate_name = canonical_name_re.sub('_', name)
+
+    if first:
+        gvar_add("RUST_DEPFILES", obj + ".d")
+        gvar_add("CLEANFILES", obj + " " + obj + ".d " + name + ".rust.a " + markers)
+        # Distribute the crate even if Rust is disabled, so outside of the
+        # conditionals.
+        output("EXTRA_DIST += " + " ".join(rust_sources(crate, base)) + "\n", section='decl')
+
+    output("\n" + obj + ": $(srcdir)/" + crate + " $(RUST_LIBS)\n" +
+           "\t$(RUSTC_ENV) $(RUSTC) $(RUSTFLAGS_CRATE) --crate-type staticlib --crate-name " + crate_name +
+           " --emit link=" + name + ".rust.a,dep-info=$@.d $(srcdir)/" + crate + "\n" +
+           "\t$(RUST_FIX_DEPS)\n" +
+           "\t$(RUST_LINK_R) -Wl,--gc-sections" +
+           " -Wl,-u,grub_rust_module_init -Wl,-u,grub_rust_module_fini $(RUST_LINK_BUILTIN)" +
+           " -o $@.tmp " + name + ".rust.a\n" +
+           # Empty if the crate defines no commands.
+           "\t$(RUST_OBJCOPY) -O binary --only-section=.grub_markers" +
+           " --set-section-flags .grub_markers=alloc,load,contents $@.tmp " + markers + "\n" +
+           "\t$(RUST_OBJCOPY) --remove-section=.grub_markers" +
+           " --redefine-sym grub_rust_module_init=grub_mod_init" +
+           " --redefine-sym grub_rust_module_fini=grub_mod_fini" +
+           " --redefine-sym grub_rust_module_init_builtin=grub_" + crate_name + "_init" +
+           " --redefine-sym grub_rust_module_fini_builtin=grub_" + crate_name + "_fini" +
+           " -G grub_" + crate_name + "_init -G grub_" + crate_name + "_fini" +
+           " $@.tmp $@\n" +
+           "\trm -f $@.tmp\n")
 
 def rust_rules(defn):
     if 'rust' not in defn:
@@ -735,38 +787,23 @@ def rust_rules(defn):
     crate = list(defn.find_all('rust'))
     if len(crate) != 1:
         raise Exception("module " + name + ": exactly one rust crate root is required")
-    crate = crate[0]
-    obj = name + ".rust.o"
-    markers = name + ".rust.markers"
-    crate_name = canonical_name_re.sub('_', name)
+    rust_crate_rules(name, crate[0], "grub-core", name not in seen_target)
 
-    if name not in seen_target:
-        gvar_add("RUST_DEPFILES", obj + ".d")
-        gvar_add("CLEANFILES", obj + " " + obj + ".d " + name + ".rust.a " + markers)
-        # Distribute the crate even if Rust is disabled, so outside of the
-        # conditionals.
-        output("EXTRA_DIST += " + " ".join(rust_sources(crate)) + "\n", section='decl')
-
-    # The object is linked with the same flags as C modules.
-    # The compiler flags are needed as well: e.g. TARGET_LDFLAGS may contain
-    # -nopie, which clang only accepts together with -Qunused-arguments from
-    # TARGET_CFLAGS.
-    output("\n" + obj + ": $(srcdir)/" + crate + " $(RUST_LIBS)\n" +
-           "\t$(RUSTC_ENV) $(RUSTC) $(RUSTFLAGS_MODULE) --crate-type staticlib --crate-name " + crate_name +
-           " --emit link=" + name + ".rust.a,dep-info=$@.d $(srcdir)/" + crate + "\n" +
-           "\t$(RUST_FIX_DEPS)\n" +
-           "\t$(TARGET_CC) $(TARGET_CFLAGS) $(CFLAGS_MODULE) $(TARGET_LDFLAGS) $(LDFLAGS_MODULE)" +
-           " -Wl,--gc-sections" +
-           " -Wl,-u,grub_rust_module_init -Wl,-u,grub_rust_module_fini -o $@.tmp " + name + ".rust.a\n" +
-           # Empty if the crate defines no commands.
-           "\t$(TARGET_OBJCOPY) -O binary --only-section=.grub_markers" +
-           " --set-section-flags .grub_markers=alloc,load,contents $@.tmp " + markers + "\n" +
-           "\t$(TARGET_OBJCOPY) --remove-section=.grub_markers" +
-           " --redefine-sym grub_rust_module_init=grub_mod_init" +
-           " --redefine-sym grub_rust_module_fini=grub_mod_fini" +
-           " --wildcard --localize-symbol='*'" +
-           " $@.tmp $@\n" +
-           "\trm -f $@.tmp\n")
+def rust_library_rules(defn):
+    crates = list(defn.find_all('rust'))
+    if not crates:
+        return
+    lib = cname(defn)
+    names = [os.path.basename(os.path.dirname(crate)) for crate in crates]
+    if defn['name'] not in seen_target:
+        output(lib + "_LIBADD = \n", section='decl')
+        output(lib + "_RUST_MODULES = \n", section='decl')
+    output("if COND_RUST_UTIL\n")
+    var_add(lib + "_LIBADD", " ".join(n + ".rust.o" for n in names))
+    var_add(lib + "_RUST_MODULES", " ".join(canonical_name_re.sub('_', n) for n in names))
+    for n, crate in zip(names, crates):
+        rust_crate_rules(n, crate, "", defn['name'] not in seen_target)
+    output("endif COND_RUST_UTIL\n")
 
 def module(defn, platform):
     name = defn['name']
@@ -912,6 +949,7 @@ def library(defn, platform):
     if name not in seen_target:
         gvar_add("BUILT_SOURCES", "$(nodist_" + cname(defn) + "_SOURCES)")
         gvar_add("CLEANFILES", "$(nodist_" + cname(defn) + "_SOURCES)")
+    rust_library_rules(defn)
 
 def installdir(defn, default="bin"):
     return defn.get('installdir', default)

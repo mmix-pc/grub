@@ -32,6 +32,12 @@ x86_64-efi, i386-pc and arm64-efi are tested with tests/rust_hello_test.  The
 emu platform is not supported yet.  Other architectures need a mapping to a
 Rust target in configure.ac and testing.
 
+Rust code can also be linked into the host tools (grub-fstest, grub-probe,
+unit tests, ...), using the host target of rustc.  configure reports this as
+"With Rust in host tools".  It is not available when the host tools are
+cross-compiled.  --enable-rust only fails if the Rust modules cannot be
+built; Rust in the host tools is used when possible.
+
 
 Writing a module
 ----------------
@@ -110,7 +116,7 @@ Rules for Rust code in GRUB:
 How it works
 ------------
 
-Build (grub-core/Makefile.am, gentpl.py):
+Build (conf/Makefile.rust, gentpl.py):
 
 1. The core, compiler_builtins and alloc crates are compiled from the Rust
    sources, once per build directory, with the code model and ABI used for the
@@ -138,6 +144,32 @@ Build (grub-core/Makefile.am, gentpl.py):
 4. The object is linked into the module, together with the C files if there
    are any.  The module is a normal ET_REL GRUB module; nothing changes in the
    module format, the loader or the tools.
+
+Host tools:
+
+The same crates can be built for the host and linked into the libraries of
+the host tools, by listing them in a library of Makefile.util.def:
+
+  library = {
+    name = libgrubmods.a;
+    ...
+    rust = grub-core/fs/xfs_rust/lib.rs;
+  };
+
+The crate directory must be named like the module.  Makefile.am includes
+conf/Makefile.rust a second time with the host target of rustc and
+--cfg grub_util, so the core, alloc and grub crates are built for the host as
+well.  There, the entry points grub_<module>_init() and grub_<module>_fini()
+are kept, like GRUB_MOD_INIT and GRUB_MOD_FINI define them for C modules, and
+the modules of libgrubmods.a are added to the lists of modules initialized by
+the host tools (libgrub_a_init.lst, grub_fstest_init.lst).  If Rust is
+not enabled for the host tools, the Rust objects are not added to the library,
+so it still links, just without the module.
+
+This allows testing and fuzzing Rust code on the build machine, e.g. a file
+system driver with grub-fstest and the existing file system tests, or the C
+and the Rust implementation of a driver against each other.
+tests/rust_unit_test runs the example module this way.
 
 Because all symbols except the entry points are local, Rust modules export
 nothing, so they can never conflict with each other or with C modules, even
@@ -176,8 +208,9 @@ Known limitations and future work
 
 * The stack protector is not enabled for Rust code.
 
-* The emu platform is not supported: its modules are linked statically into
-  grub-emu, which needs different handling of the entry points.
+* The emu platform is not supported yet.  Its modules are built for the host
+  and linked statically into grub-emu, like the host tools, so the host tools
+  support is most of what is needed.
 
 * arm64: the module loader does not handle R_AARCH64_LDST{8,16,32,128}_ABS_LO12_NC
   relocations.  The code generated so far does not need them; if a module

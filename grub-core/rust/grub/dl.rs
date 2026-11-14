@@ -98,6 +98,10 @@ impl<T: Module> State<T> {
 /// * `grub_rust_module_init` and `grub_rust_module_fini` are renamed to
 ///   `grub_mod_init` and `grub_mod_fini` by the build system, which the module
 ///   loader calls.
+/// * `grub_rust_module_init_builtin` and `grub_rust_module_fini_builtin` are
+///   renamed to `grub_<module>_init` and `grub_<module>_fini`, which are called
+///   when the module is built into an executable: the host tools.
+///   They are only defined there.
 #[macro_export]
 macro_rules! module {
     ($module:ty, license = $license:literal $(,)?) => {
@@ -127,6 +131,27 @@ macro_rules! module {
             #[doc(hidden)]
             pub unsafe fn grub_rust_module_fini[]() -> () {
                 // SAFETY: called once by the module loader.
+                unsafe { __GRUB_RUST_MODULE_STATE.fini() }
+            }
+        }
+
+        $crate::grub_abi_fn! {
+            #[cfg(grub_util)]
+            #[unsafe(no_mangle)]
+            #[doc(hidden)]
+            pub unsafe fn grub_rust_module_init_builtin[]() -> () {
+                // SAFETY: called once at startup.  Built in modules have no
+                // grub_dl_t, like GRUB_MOD_INIT passes 0 for them in C.
+                unsafe { __GRUB_RUST_MODULE_STATE.init(core::ptr::null_mut()) }
+            }
+        }
+
+        $crate::grub_abi_fn! {
+            #[cfg(grub_util)]
+            #[unsafe(no_mangle)]
+            #[doc(hidden)]
+            pub unsafe fn grub_rust_module_fini_builtin[]() -> () {
+                // SAFETY: called once at exit.
                 unsafe { __GRUB_RUST_MODULE_STATE.fini() }
             }
         }
