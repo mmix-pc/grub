@@ -2698,6 +2698,133 @@ LLVMFuzzerTestOneInput (const uint8_t *data, size_t size)
 fi
 
 AC_SUBST([FUZZING_LDFLAGS])
+# Optional support for GRUB modules written in Rust.
+#
+# Rust code is compiled with rustc directly (no cargo, no network access).
+# The Rust "core", "compiler_builtins" and "alloc" crates are built from the
+# rust-src component shipped with the toolchain, using exactly the same code
+# model and ABI as the C code of the target.  This requires RUSTC_BOOTSTRAP=1,
+# the same approach as used by the Linux kernel, so a distribution-packaged
+# stable rustc is sufficient.
+AC_ARG_ENABLE([rust],
+	      [AS_HELP_STRING([--enable-rust],
+                             [build GRUB modules written in Rust (default=no)])],
+	      [], [enable_rust=no])
+AC_ARG_VAR([RUSTC], [Rust compiler used for Rust modules])
+AC_ARG_WITH([rust-src],
+	    AS_HELP_STRING([--with-rust-src=DIR],
+			   [Rust standard library sources (default=from `rustc --print sysroot`)]),
+	    [rust_lib_src="$with_rust_src"])
+
+rust_excuse=
+RUST_TARGET=
+RUST_TARGET_FLAGS=
+RUST_WERROR=
+if test x"$enable_rust" = xno ; then
+  rust_excuse="explicitly disabled"
+fi
+
+if test x"$rust_excuse" = x ; then
+  case "$target_cpu"-"$platform" in
+    *-emu)
+      rust_excuse="not supported on emu" ;;
+    x86_64-*)
+      # Matches -mcmodel=large -mno-red-zone -mno-mmx -mno-sse.
+      RUST_TARGET=x86_64-unknown-none
+      RUST_TARGET_FLAGS="-C code-model=large -C relocation-model=static" ;;
+    i386-*)
+      # Rust has no i386 bare metal target; the i586 one is the closest match
+      # and does not use SSE.  Only static relocations are used.
+      RUST_TARGET=i586-unknown-linux-gnu
+      RUST_TARGET_FLAGS="-C relocation-model=static" ;;
+    arm64-efi)
+      # Matches -mgeneral-regs-only.  Like clang, LLVM would use movz/movk
+      # sequences for the large code model, which the module loader does not
+      # support.  PIC code accesses external symbols through the GOT instead,
+      # like the C code built with clang (see -fPIC above).
+      RUST_TARGET=aarch64-unknown-none-softfloat
+      RUST_TARGET_FLAGS="-C relocation-model=pic" ;;
+    *)
+      rust_excuse="no Rust target for $target_cpu-$platform" ;;
+  esac
+fi
+
+if test x"$rust_excuse" = x ; then
+  # On i386 the C code is built with -mregparm=3 -mrtd (except with clang
+  # and on EFI).  -Zregparm makes Rust use the same register convention, and
+  # the "grub_abi_rtd" cfg makes the bindings use callee-pops ("stdcall").
+  case " $TARGET_CFLAGS " in
+    *" -mregparm=3 "*)
+      RUST_TARGET_FLAGS="$RUST_TARGET_FLAGS -Zregparm=3" ;;
+  esac
+  case " $TARGET_CFLAGS " in
+    *" -mrtd "*)
+      RUST_TARGET_FLAGS="$RUST_TARGET_FLAGS --cfg grub_abi_rtd" ;;
+  esac
+fi
+
+if test x"$rust_excuse" = x ; then
+  AC_CHECK_PROGS([RUSTC], [rustc])
+  if test x"$RUSTC" = x ; then
+    rust_excuse="rustc not found"
+  fi
+fi
+
+if test x"$rust_excuse" = x ; then
+  AC_MSG_CHECKING([for rustc version])
+  rustc_version=`$RUSTC --version 2>/dev/null | sed -n 's/^rustc \([[0-9]]*\.[[0-9]]*\)\..*/\1/p'`
+  AC_MSG_RESULT([$rustc_version])
+  rustc_major=`echo "$rustc_version" | cut -d. -f1`
+  rustc_minor=`echo "$rustc_version" | cut -d. -f2`
+  # 1.96 is the oldest release tested.  -Zregparm only applies to calls to
+  # memcpy() and other functions emitted implicitly by LLVM since 1.91.
+  if test x"$rustc_major" = x || test "$rustc_major" -lt 1 ||
+     { test "$rustc_major" -eq 1 && test "$rustc_minor" -lt 96; }; then
+    rust_excuse="rustc 1.96 or newer is required"
+  fi
+fi
+
+if test x"$rust_excuse" = x ; then
+  AC_MSG_CHECKING([for Rust standard library sources])
+  if test x"$rust_lib_src" = x ; then
+    rust_lib_src="`$RUSTC --print sysroot 2>/dev/null`/lib/rustlib/src/rust/library"
+  fi
+  if test -f "$rust_lib_src/core/src/lib.rs" &&
+     test -f "$rust_lib_src/alloc/src/lib.rs" &&
+     test -f "$rust_lib_src/compiler-builtins/compiler-builtins/src/lib.rs"; then
+    AC_MSG_RESULT([$rust_lib_src])
+  else
+    AC_MSG_RESULT([no])
+    rust_excuse="Rust library sources not found (install the rust-src component or use --with-rust-src)"
+  fi
+fi
+
+if test x"$rust_excuse" = x ; then
+  AC_MSG_CHECKING([whether rustc supports $RUST_TARGET])
+  if $RUSTC --print target-list 2>/dev/null | grep -qx "$RUST_TARGET"; then
+    AC_MSG_RESULT([yes])
+  else
+    AC_MSG_RESULT([no])
+    rust_excuse="rustc does not support $RUST_TARGET"
+  fi
+fi
+
+if test x"$enable_rust" = xyes && test x"$rust_excuse" != x ; then
+  AC_MSG_ERROR([Rust support was explicitly requested but can't be enabled ($rust_excuse)])
+fi
+if test x"$rust_excuse" = x ; then
+  enable_rust=yes
+  if test x"$enable_werror" != xno ; then
+    RUST_WERROR="-D warnings"
+  fi
+else
+  enable_rust=no
+fi
+RUST_LIB_SRC="$rust_lib_src"
+AC_SUBST([RUST_LIB_SRC])
+AC_SUBST([RUST_TARGET])
+AC_SUBST([RUST_TARGET_FLAGS])
+AC_SUBST([RUST_WERROR])
 
 TARGET_CPP="$TARGET_CC -E"
 TARGET_CCAS=$TARGET_CC
@@ -2812,6 +2939,7 @@ AM_CONDITIONAL([COND_STARFIELD], [test "x$starfield_excuse" = x])
 AM_CONDITIONAL([COND_HAVE_EXEC], [test "x$have_exec" = xy])
 AM_CONDITIONAL([COND_HAVE_PCI], [test "x$have_pci" = xy])
 AM_CONDITIONAL([COND_FUZZING], [test x"$enable_fuzzing" = xyes])
+AM_CONDITIONAL([COND_RUST], [test x$enable_rust = xyes])
 
 test "x$prefix" = xNONE && prefix="$ac_default_prefix"
 test "x$exec_prefix" = xNONE && exec_prefix="${prefix}"
@@ -2973,6 +3101,11 @@ if test "x$enable_fortify_source" != xno; then
   fi
 else
 echo "With fortify source: No"
+fi
+if test x"$enable_rust" = xyes ; then
+echo "With Rust modules: Yes ($RUST_TARGET)"
+else
+echo "With Rust modules: No ($rust_excuse)"
 fi
 echo "*******************************************************"
 ]

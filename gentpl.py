@@ -20,6 +20,7 @@ from __future__ import print_function
 __metaclass__ = type
 
 from optparse import OptionParser
+import os
 import re
 
 #
@@ -617,9 +618,14 @@ def foreach_enabled_platform(defn, closure):
 #  };
 #
 def under_platform_specific_conditionals(defn, platform, closure):
+    # Modules containing Rust code are only built when Rust is enabled.
+    if 'rust' in defn:
+        output("if COND_RUST\n")
     output(foreach_platform_specific_value(defn, platform, "_condition", "condition", lambda cond: "if " + cond + "\n"))
     closure(defn, platform)
     output(foreach_platform_specific_value(defn, platform, "_condition", "condition", lambda cond: "endif " + cond + "\n"))
+    if 'rust' in defn:
+        output("endif COND_RUST\n")
 
 def platform_specific_values(defn, platform, suffix, nonetag):
     return foreach_platform_specific_value(defn, platform, suffix, nonetag,
@@ -679,6 +685,89 @@ def is_platform_independent(defn):
 
     return True
 
+#
+# Rust code in modules, for example:
+#
+# module = {
+#   name = hello_rust;
+#   rust = hello_rust/lib.rs;
+# };
+#
+# The value of "rust" is the root of a Rust crate.  The crate is compiled into
+# a single relocatable object, which is linked into the module, together with
+# C sources if there are any.  The crate provides everything a module needs
+# (see grub-core/rust/README):
+#
+# - the license, in the .module_license section (grub::module!),
+# - the entry points grub_rust_module_init and grub_rust_module_fini
+#   (grub::module!), which are renamed to grub_mod_init and grub_mod_fini and
+#   made local like the static functions defined by GRUB_MOD_INIT/FINI in C,
+# - the lines for command.lst and the other lists (grub::command!), in the
+#   .grub_markers section, which is extracted into <name>.rust.markers and
+#   removed from the object.
+#
+# All other symbols are made local.  Such modules are only built when Rust is
+# enabled (COND_RUST).
+#
+def rust_object(defn):
+    if 'rust' not in defn:
+        return ""
+    return defn['name'] + ".rust.o "
+
+def rust_sources(crate):
+    # All .rs files of the crate, relative to grub-core like the crate root.
+    # gentpl.py runs in the top source directory.
+    crate_dir = os.path.dirname(crate)
+    sources = []
+    for root, dirs, files in os.walk(os.path.join("grub-core", crate_dir)):
+        dirs.sort()
+        for f in sorted(files):
+            if f.endswith(".rs"):
+                sources.append(os.path.relpath(os.path.join(root, f), "grub-core"))
+    if crate not in sources:
+        sources.append(crate)
+    return sources
+
+def rust_rules(defn):
+    if 'rust' not in defn:
+        return
+    name = defn['name']
+    crate = list(defn.find_all('rust'))
+    if len(crate) != 1:
+        raise Exception("module " + name + ": exactly one rust crate root is required")
+    crate = crate[0]
+    obj = name + ".rust.o"
+    markers = name + ".rust.markers"
+    crate_name = canonical_name_re.sub('_', name)
+
+    if name not in seen_target:
+        gvar_add("RUST_DEPFILES", obj + ".d")
+        gvar_add("CLEANFILES", obj + " " + obj + ".d " + name + ".rust.a " + markers)
+        # Distribute the crate even if Rust is disabled, so outside of the
+        # conditionals.
+        output("EXTRA_DIST += " + " ".join(rust_sources(crate)) + "\n", section='decl')
+
+    # The object is linked with the same flags as C modules.
+    # The compiler flags are needed as well: e.g. TARGET_LDFLAGS may contain
+    # -nopie, which clang only accepts together with -Qunused-arguments from
+    # TARGET_CFLAGS.
+    output("\n" + obj + ": $(srcdir)/" + crate + " $(RUST_LIBS)\n" +
+           "\t$(RUSTC_ENV) $(RUSTC) $(RUSTFLAGS_MODULE) --crate-type staticlib --crate-name " + crate_name +
+           " --emit link=" + name + ".rust.a,dep-info=$@.d $(srcdir)/" + crate + "\n" +
+           "\t$(RUST_FIX_DEPS)\n" +
+           "\t$(TARGET_CC) $(TARGET_CFLAGS) $(CFLAGS_MODULE) $(TARGET_LDFLAGS) $(LDFLAGS_MODULE)" +
+           " -Wl,--gc-sections" +
+           " -Wl,-u,grub_rust_module_init -Wl,-u,grub_rust_module_fini -o $@.tmp " + name + ".rust.a\n" +
+           # Empty if the crate defines no commands.
+           "\t$(TARGET_OBJCOPY) -O binary --only-section=.grub_markers" +
+           " --set-section-flags .grub_markers=alloc,load,contents $@.tmp " + markers + "\n" +
+           "\t$(TARGET_OBJCOPY) --remove-section=.grub_markers" +
+           " --redefine-sym grub_rust_module_init=grub_mod_init" +
+           " --redefine-sym grub_rust_module_fini=grub_mod_fini" +
+           " --wildcard --localize-symbol='*'" +
+           " $@.tmp $@\n" +
+           "\trm -f $@.tmp\n")
+
 def module(defn, platform):
     name = defn['name']
     set_canonical_name_suffix(".module")
@@ -688,12 +777,14 @@ def module(defn, platform):
 
     var_set(cname(defn) + "_SOURCES", platform_sources(defn, platform) + " ## platform sources")
     var_set("nodist_" + cname(defn) + "_SOURCES", platform_nodist_sources(defn, platform) + " ## platform nodist sources")
-    var_set(cname(defn) + "_LDADD", platform_ldadd(defn, platform))
+    rust = rust_object(defn)
+    var_set(cname(defn) + "_LDADD", platform_ldadd(defn, platform) + rust)
     var_set(cname(defn) + "_CFLAGS", "$(AM_CFLAGS) $(CFLAGS_MODULE) " + platform_cflags(defn, platform))
     var_set(cname(defn) + "_LDFLAGS", "$(AM_LDFLAGS) $(LDFLAGS_MODULE) " + platform_ldflags(defn, platform))
     var_set(cname(defn) + "_CPPFLAGS", "$(AM_CPPFLAGS) $(CPPFLAGS_MODULE) " + platform_cppflags(defn, platform))
     var_set(cname(defn) + "_CCASFLAGS", "$(AM_CCASFLAGS) $(CCASFLAGS_MODULE) " + platform_ccasflags(defn, platform))
-    var_set(cname(defn) + "_DEPENDENCIES", "$(TARGET_OBJ2ELF) " + platform_dependencies(defn, platform))
+    var_set(cname(defn) + "_DEPENDENCIES", "$(TARGET_OBJ2ELF) " + platform_dependencies(defn, platform) + rust)
+    rust_rules(defn)
 
     gvar_add("dist_noinst_DATA", extra_dist(defn))
     gvar_add("BUILT_SOURCES", "$(nodist_" + cname(defn) + "_SOURCES)")
@@ -706,8 +797,25 @@ def module(defn, platform):
     for dep in defn.find_all("depends"):
         gvar_add("EXTRA_DEPS", "depends " + name + " " + dep + ":")
 
+    c_marker = name + ".marker"
+    if 'rust' in defn:
+        # The lines from the Rust crate are extracted when it is built, see
+        # rust_crate_rules().  The C sources, if any, are preprocessed into
+        # <name>.c.marker.
+        has_c = (platform_sources(defn, platform) + platform_nodist_sources(defn, platform)).strip() != ""
+        c_marker = name + ".c.marker"
+        if name not in seen_target:
+            gvar_add("CLEANFILES", c_marker)
+        deps = (c_marker + " " if has_c else "") + name + ".rust.o"
+        output("""
+""" + name + """.marker: """ + deps + """
+	cat """ + (c_marker + " " if has_c else "") + name + """.rust.markers > $@.new && mv $@.new $@
+""")
+        if not has_c:
+            return
+
     output("""
-""" + name + """.marker: $(""" + cname(defn) + """_SOURCES) $(nodist_""" + cname(defn) + """_SOURCES)
+""" + c_marker + """: $(""" + cname(defn) + """_SOURCES) $(nodist_""" + cname(defn) + """_SOURCES)
 	$(TARGET_CPP) -DGRUB_LST_GENERATOR $(CPPFLAGS_MARKER) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(""" + cname(defn) + """_CPPFLAGS) $(CPPFLAGS) $^ > $@.new || (rm -f $@; exit 1)
 	grep 'MARKER' $@.new | grep -v '^#' > $@; rm -f $@.new
 """)
