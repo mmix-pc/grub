@@ -143,6 +143,10 @@ RUST_FIX_DEPS = sed -e 's|^$@\.d:|$@:|' $@.d > $@.d.tmp && mv $@.d.tmp $@.d
 
 CLEANFILES += $(RUST_LIBS) $(RUST_LIBDIR)/libgrub.rlib.d
 endif
+EXTRA_DIST += rust/README rust/grub/abi.rs rust/grub/command.rs \
+	rust/grub/console.rs rust/grub/cstr.rs rust/grub/dl.rs rust/grub/err.rs \
+	rust/grub/ffi.rs rust/grub/lib.rs rust/grub/libc.rs rust/grub/mm.rs \
+	rust/grub/panic.rs rust/grub/section.rs rust/grub/text.rs
 
 include $(srcdir)/Makefile.core.am
 
