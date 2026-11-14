@@ -1,0 +1,67 @@
+#! @BUILD_SHEBANG@
+set -e
+
+# Copyright (C) 2026  Free Software Foundation, Inc.
+#
+# GRUB is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# GRUB is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with GRUB.  If not, see <http://www.gnu.org/licenses/>.
+
+# Tests the example module written in Rust, and so the Rust support itself:
+# loading through command.lst, calls in both directions between C and Rust
+# (including the i386 regparm/rtd calling convention), heap allocation, error
+# reporting and unloading.
+
+. "@builddir@/grub-core/modinfo.sh"
+
+if [ ! -e "@builddir@/grub-core/hello_rust.mod" ]; then
+    echo "Rust support is not enabled, skipping."
+    exit 77
+fi
+
+template="Hello from Rust!
+Hello, Alice!
+Hello, Alice and Bob!
+Hello, Alice, Bob and Carol!
+error: name too long.
+error: can't find command \`rust_hello'.
+Hello, again!"
+
+# rust_hello is not loaded explicitly: this checks command.lst.  After rmmod
+# the command must be gone: if unregistering did not work, GRUB would jump into
+# the freed module and crash instead.  Loading the module again checks that
+# its state is set up again from scratch.
+commands="rust_hello
+rust_hello Alice
+rust_hello Alice Bob
+rust_hello Alice Bob Carol
+rust_hello ThisNameIsLongerThanThirtyTwoBytes
+rmmod hello_rust
+rust_hello again
+insmod hello_rust
+rust_hello again"
+
+output="$(echo "$commands" | @builddir@/grub-shell)"
+
+# Error messages are prefixed with their location in the source code, so they
+# may be wrapped by the console.  Compare without line breaks or locations.
+normalize () {
+    tr -d '\r\n' | sed -e 's/error: *[^ ]*:[0-9]*:/error: /g'
+}
+
+if [ "$(echo "$template" | normalize)" != "$(echo "$output" | normalize)" ]; then
+    echo "Expected:"
+    echo "$template"
+    echo "Got:"
+    echo "$output"
+    exit 1
+fi

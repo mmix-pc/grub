@@ -1463,6 +1463,12 @@ script = {
 
 script = {
   testcase = nonnative;
+  name = rust_hello_test;
+  common = tests/rust_hello_test.in;
+};
+
+script = {
+  testcase = nonnative;
   name = tpm2_key_protector_test;
   common = tests/tpm2_key_protector_test.in;
 };
