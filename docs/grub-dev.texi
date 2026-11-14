@@ -82,6 +82,7 @@ This edition documents version @value{VERSION}.
 * Updating External Code::
 * Debugging::
 * Porting::
+* Rust Modules::
 * Error Handling::
 * Stack and heap size::
 * BIOS port memory map::
@@ -136,6 +137,9 @@ local version, you may need to resolve conflicts when pulling.
 
 Basically we follow the @uref{http://www.gnu.org/prep/standards_toc.html, GNU Coding Standards}. We define additional conventions for GRUB here.
 
+The conventions below are for C code.  Rust code follows the usual Rust
+conventions and the GRUB specific rules in @ref{Rust Coding Style}.
+
 @menu
 * Naming Conventions::
 * Functions::
@@ -144,6 +148,7 @@ Basically we follow the @uref{http://www.gnu.org/prep/standards_toc.html, GNU Co
 * Macros::
 * Comments::
 * Multi-Line Comments::
+* Rust Coding Style::
 @end menu
 
 @node Naming Conventions
@@ -242,6 +247,222 @@ Unacceptable:
 In particular first unacceptable form makes comment difficult to distinguish
 from the code itself. Especially if it contains the code snippets and/or is
 long. So, its usage is disallowed.
+
+@node Rust Coding Style
+@section Rust Coding Style
+
+Rust code (@pxref{Rust Modules}) follows the
+@uref{https://doc.rust-lang.org/style-guide/, Rust Style Guide} and the
+@uref{https://rust-lang.github.io/api-guidelines/, Rust API Guidelines}
+instead of the C conventions above.  The rules in this section are specific
+to GRUB@.  Most of them follow from the environment GRUB runs in: there is no
+operating system and no unwinding, running out of memory is an error to be
+handled, and much of the code processes untrusted data such as file systems
+and partition tables.
+
+@menu
+* Rust Formatting::
+* Rust Naming::
+* Rust Comments::
+* Unsafe Rust Code::
+* Rust Errors::
+* Rust Panics::
+* Rust Memory Allocation::
+* Rust Language Features::
+@end menu
+
+@node Rust Formatting
+@subsection Formatting
+
+Rust code is formatted with @command{rustfmt} using its default settings
+(there is no @file{rustfmt.toml}), for edition 2024:
+
+@example
+rustfmt --edition 2024 --check grub-core/rust/grub/*.rs grub-core/hello_rust/lib.rs
+@end example
+
+The default line width of @command{rustfmt} is 100 columns, not 80 as for
+C code.
+
+Imports are written in up to three groups separated by an empty line:
+the @samp{core} and @samp{alloc} crates, then the @samp{grub} crate, then the
+current crate (@code{crate::}).  @command{rustfmt} sorts the imports within
+each group.
+
+@example
+extern crate alloc;
+
+use alloc::vec::Vec;
+
+use grub::command::@{Args, Command@};
+use grub::@{Error, ErrorCode, Result, mm, println, text@};
+@end example
+
+Each file starts with the license and copyright header:
+
+@example
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+//  GRUB  --  GRand Unified Bootloader
+//  Copyright (C) 2026  Free Software Foundation, Inc.
+@end example
+
+@node Rust Naming
+@subsection Naming
+
+Names follow the Rust conventions: @code{snake_case} for functions,
+variables and modules, @code{UpperCamelCase} for types and traits, and
+@code{SCREAMING_SNAKE_CASE} for constants and statics.  The @samp{grub_}
+prefix of the C code is not used: the crate and module path is the namespace,
+e.g. @code{grub::mm::try_box} and not @code{grub_mm_try_box}.  Methods follow
+the API Guidelines, e.g. getters have no @samp{get_} prefix (@code{len},
+@code{as_ptr}), conversions are named @samp{as_}, @samp{to_} and @samp{into_},
+and constructors @code{new}.
+
+The declarations of C functions, types and constants in @code{grub::ffi} keep
+their C names (@code{grub_malloc}, @code{grub_err_t}), so that they can be
+found in the C code.
+
+The directory of a module crate is named like the module, e.g.
+@file{grub-core/hello_rust/lib.rs} for @samp{hello_rust}.
+
+@node Rust Comments
+@subsection Comments
+
+Comments are line comments (@samp{//}), not @samp{/* @dots{} */}.
+Documentation comments are written with @samp{///} for items and @samp{//!}
+for modules and crates.  As in the C code, comments are complete sentences,
+and sentences end with two spaces.
+
+All public items of the @samp{grub} crate are documented, except the raw C
+declarations in @code{grub::ffi}; the crate is built with
+@code{#![deny(missing_docs)]}.  A documentation comment starts with a
+one sentence summary and refers to other items with links, e.g.
+@samp{[`Error`]}.  The requirements of an @code{unsafe fn} are described in a
+@samp{# Safety} section.
+
+@node Unsafe Rust Code
+@subsection Unsafe Code
+
+Unsafe code is kept in the @samp{grub} crate.  Modules use its safe
+wrappers; if a wrapper is missing, it is added to the @samp{grub} crate
+instead of using @code{unsafe} in the module.
+
+Every @code{unsafe} block is preceded by a @samp{// SAFETY:} comment
+explaining why the requirements of the unsafe operations in it are met.
+Unsafe blocks are kept as small as possible.  The @samp{grub} crate is built
+with @code{#![deny(unsafe_op_in_unsafe_fn)]}, so unsafe operations need an
+@code{unsafe} block and a @samp{// SAFETY:} comment inside an
+@code{unsafe fn} as well.
+
+@example
+v.try_reserve(other.len())?;
+for item in other @{
+    let len = v.len();
+    // SAFETY: capacity for other.len() more elements was reserved.
+    unsafe @{
+        v.as_mut_ptr().add(len).write(item.clone());
+        v.set_len(len + 1);
+    @}
+@}
+@end example
+
+C functions are declared in @code{grub::ffi} with the @code{grub_extern!}
+macro, and Rust functions called from C are defined with @code{grub_abi_fn!}.
+These macros select the calling convention of the C code, which is not the
+plain C one on i386 (@option{-mregparm=3 -mrtd}), so @code{extern "C"} is not
+written directly.
+
+@node Rust Errors
+@subsection Errors
+
+Functions which can fail return @code{grub::Result}.  Errors are created with
+@code{grub::Error::new}, which is equivalent to @code{grub_error}: it sets
+@code{grub_errno} and the error message, and the error code is returned to
+the C caller.  Errors are propagated with @samp{?}.
+
+@example
+if name.len() > MAX_NAME_LEN @{
+    return Err(Error::new(ErrorCode::BAD_ARGUMENT, "name too long"));
+@}
+@end example
+
+As in the C code, error messages start with a lower case letter and do not
+end with a full stop.
+
+@node Rust Panics
+@subsection Panics
+
+Rust code must not panic.  Modules are built with @option{-C panic=abort}
+and there is no unwinding: a panic calls @code{grub_fatal}, which stops GRUB@.
+A failure must be reported as an error instead, in particular when handling
+untrusted data:
+
+@itemize
+@item
+Use @code{get} and @code{get_mut} instead of indexing and slicing, which
+panic if out of bounds.
+
+@item
+Use @samp{?} or @code{match} instead of @code{unwrap} and @code{expect}.
+
+@item
+Use @code{checked_add}, @code{checked_mul} etc.@: for sizes and offsets.
+Overflow checks are disabled, so plain arithmetic does not panic on overflow
+but silently wraps around.  Division by zero always panics; use
+@code{checked_div} if the divisor is not known to be non-zero.
+
+@item
+Use @code{try_from} instead of @code{as} for narrowing conversions of
+untrusted values: @code{as} silently truncates.
+@end itemize
+
+If no panic is reachable in a module, the panic handler is not linked in, so
+the following command printing nothing shows that a module cannot panic:
+
+@example
+nm grub-core/hello_rust.mod | grep grub_fatal
+@end example
+
+@node Rust Memory Allocation
+@subsection Memory Allocation
+
+Memory allocation is fallible, like in C@.  The @samp{alloc} crate is built
+without infallible allocation (@code{no_global_oom_handling}), so functions
+which abort when out of memory, like @code{Vec::push}, @code{Box::new} and
+@code{format!}, do not exist.  Use @code{grub::mm::push},
+@code{grub::mm::extend_from_slice}, @code{grub::mm::try_box},
+@code{grub::mm::vec_with_capacity} or @code{Vec::try_reserve}, which return
+an error if there is not enough memory.
+
+Text which is not necessarily valid UTF-8 (file names, labels, arguments) is
+displayed with @code{grub::text::lossy}, and C strings with
+@code{grub::cstr::display}, without allocating.  C string constants are
+written as C string literals, e.g. @code{c"rust_hello"}.
+
+@node Rust Language Features
+@subsection Language Features and Dependencies
+
+@itemize
+@item
+Every crate is @code{#![no_std]}.  Only the @samp{core}, @samp{alloc} and
+@samp{grub} crates are available: Cargo is not used and no other crates can
+be used.
+
+@item
+Only stable language and library features are used, and no
+@code{#![feature]} attributes, so that the code keeps building with new
+compiler releases.  The build sets @env{RUSTC_BOOTSTRAP=1} only to compile
+the @samp{core} and @samp{alloc} crates and for @option{-Zregparm}.  The code
+must build with the oldest supported compiler, rustc 1.96.
+
+@item
+The code is written for edition 2024.
+
+@item
+Warnings are errors unless GRUB is configured with
+@option{--disable-werror}, like for C code.
+@end itemize
 
 @node Finding your way around
 @chapter Finding your way around
@@ -1564,6 +1785,65 @@ user manual makes sense on your platform?
 GRUB?
 @item Do you support badram?
 @end itemize
+
+@node Rust Modules
+@chapter Rust Modules
+
+GRUB modules can be written in Rust.  This is optional: Rust support is
+enabled with @option{--enable-rust} and requires rustc 1.96 or later and the
+Rust standard library sources (the @samp{rust-src} component).  Cargo is not
+used and nothing is downloaded during the build.  Without
+@option{--enable-rust}, GRUB builds exactly as before.
+
+Rust support is available on x86_64-efi, i386-pc (and the other i386
+platforms) and arm64-efi.  The emu platform is not supported.
+
+A Rust module is a Rust crate which uses the bindings in the @samp{grub}
+crate (@file{grub-core/rust/grub}):
+
+@example
+module = @{
+  name = hello_rust;
+  rust = hello_rust/lib.rs;
+@};
+@end example
+
+The crate declares the license and the entry points of the module with
+@code{grub::module!}, the equivalent of @code{GRUB_MOD_LICENSE},
+@code{GRUB_MOD_INIT} and @code{GRUB_MOD_FINI}, and its commands with
+@code{grub::command!}, which also adds them to @file{command.lst}:
+
+@example
+static HELLO: CommandSpec =
+    grub::command!("rust_hello", "[NAME...]", "Say hello from Rust.");
+
+impl grub::Module for HelloRust @{
+    fn init(_dl: Dl) -> Result<Self> @{
+        Ok(HelloRust @{ _cmd: Command::register(&HELLO, hello)? @})
+    @}
+@}
+
+grub::module!(HelloRust, license = "GPLv3+");
+@end example
+
+Commands which must be disabled when GRUB is locked down, registered with
+@code{grub_register_command_lockdown} in C, are defined with
+@code{grub::command!(@dots{}, lockdown = true)}.
+
+The Rust crate is compiled with link time optimization into a single object
+in which all symbols except the module entry points are local.  The result is
+an ordinary GRUB module: the module format, the loader, the module verifier
+and the generated lists such as @file{command.lst} work as for C modules.
+
+Rust code in GRUB reports errors with @code{grub::Error}, the equivalent of
+@code{grub_error}; must not panic (a panic calls @code{grub_fatal}); and can
+only allocate memory with fallible functions, since out of memory conditions
+are errors to be handled, like in C.
+
+Rust code follows the coding style described in @ref{Rust Coding Style}.
+
+See @file{grub-core/rust/README} for details, and @file{grub-core/hello_rust}
+for an example module, which is tested by @file{tests/rust_hello_test}.
 
 @node Error Handling
 @chapter Error Handling
