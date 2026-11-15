@@ -787,6 +787,9 @@ def rust_rules(defn):
     crate = list(defn.find_all('rust'))
     if len(crate) != 1:
         raise Exception("module " + name + ": exactly one rust crate root is required")
+    if name not in seen_target:
+        # For rust-project.json, see "make rust-analyzer".
+        gvar_add("RUST_CRATES", canonical_name_re.sub('_', name) + "=" + crate[0])
     rust_crate_rules(name, crate[0], "grub-core", name not in seen_target)
 
 def rust_library_rules(defn):

@@ -38,6 +38,11 @@ RUST_LINK_BUILTIN = -Wl,-u,grub_rust_module_init_builtin -Wl,-u,grub_rust_module
 include $(top_srcdir)/conf/Makefile.rust
 endif
 
+# Generate rust-project.json for rust-analyzer, see grub-core/rust/README.
+rust-analyzer:
+	$(MAKE) -C grub-core rust-analyzer
+DISTCLEANFILES = rust-project.json
+
 check_SCRIPTS = $(check_SCRIPTS_native) $(check_SCRIPTS_nonnative)
 check_PROGRAMS = $(check_PROGRAMS_native) $(check_PROGRAMS_nonnative)
 TESTS = $(check_SCRIPTS) $(check_PROGRAMS)

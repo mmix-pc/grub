@@ -84,7 +84,22 @@ else
 RUST_LINK_BUILTIN =
 endif
 include $(top_srcdir)/conf/Makefile.rust
+
+# rust-project.json describes the crates to rust-analyzer, for code completion
+# and navigation in editors.  The cfgs are those of the module build.
+rust-analyzer:
+	$(RUSTC_ENV) $(RUSTC) $(RUSTFLAGS_GRUB) --print cfg > rust-cfg.tmp
+	$(PYTHON) $(top_srcdir)/conf/gen-rust-project.py \
+	  --srcdir=$(abs_top_srcdir) --rust-src=$(RUST_LIB_SRC) \
+	  --target=$(RUST_BUILD_TARGET) --cfg-file=rust-cfg.tmp \
+	  $(RUST_CRATES) > $(top_builddir)/rust-project.json.tmp
+	rm -f rust-cfg.tmp
+	mv $(top_builddir)/rust-project.json.tmp $(top_builddir)/rust-project.json
+else
+rust-analyzer:
+	@echo "Rust support is not enabled, see rust/README." >&2; exit 1
 endif
+.PHONY: rust-analyzer
 EXTRA_DIST += rust/README rust/grub/abi.rs rust/grub/command.rs \
 	rust/grub/console.rs rust/grub/cstr.rs rust/grub/dl.rs rust/grub/err.rs \
 	rust/grub/ffi.rs rust/grub/lib.rs rust/grub/libc.rs rust/grub/mm.rs \

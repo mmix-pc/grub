@@ -121,6 +121,27 @@ Rules for Rust code in GRUB:
 * Format with rustfmt (default settings).
 
 
+Editor support
+--------------
+
+Since Cargo is not used, rust-analyzer (code completion, navigation, etc. in
+VS Code and other editors) needs a description of the crates:
+
+  make rust-analyzer
+
+writes rust-project.json to the top build directory.  It matches the
+configuration: the Rust target, the cfgs (grub_cpu, grub_platform,
+grub_abi_rtd), the rust-src directory and alloc without infallible
+allocation, so e.g. Vec::push() is reported as missing like by the compiler.
+Rerun it after reconfiguring or adding a module.
+
+rust-analyzer finds the file if the build directory is the top of the
+workspace.  For a separate build directory, point it to the file, e.g. in the
+VS Code settings:
+
+  "rust-analyzer.linkedProjects": ["/path/to/build/rust-project.json"]
+
+
 How it works
 ------------
 
