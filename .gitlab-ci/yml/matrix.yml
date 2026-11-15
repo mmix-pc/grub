@@ -102,6 +102,7 @@
           - priority_queue_unit_test
           - reiserfs_test
           - romfs_test
+          - rust_unit_test
           - squashfs_test
           - strndup_unit_test
           - syslinux_test
@@ -176,6 +177,7 @@
           - pata_test
           - pseries_test
           - rmmod_test
+          - rust_hello_test
           - serial_test
           - test_sha512sum
           - test_unset

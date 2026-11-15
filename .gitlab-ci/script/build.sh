@@ -14,10 +14,19 @@ PATH="$CROSS_C/ia64-linux/bin:$CROSS_C/loongarch64-linux/bin:$CROSS_C/riscv32-li
 i="${TARGET}"
 j="${PLATFORM}"
 
+# Rust modules on the platforms supporting them, see grub-core/rust/README.
+# --enable-rust makes configure fail instead of silently disabling Rust.
+case "$i-$j" in
+  aarch64-linux-gnu-efi|i386-*|x86_64-efi|x86_64-emu)
+    rust_opts=(--enable-rust) ;;
+  *)
+    rust_opts=() ;;
+esac
+
 if [ "$j" = efi ] && [ "$i" != ia64-linux ] && [ "$i" != loongarch64-linux ] && [ "$i" != riscv64-linux-gnu ]; then
-  ./configure --target="$i" --with-platform="$j" --enable-stack-protector --enable-grub-mkfont --prefix="$(pwd)/grub-dist"
+  ./configure --target="$i" --with-platform="$j" --enable-stack-protector --enable-grub-mkfont "${rust_opts[@]}" --prefix="$(pwd)/grub-dist"
 else
-  ./configure --target="$i" --with-platform="$j" --enable-grub-mkfont --prefix="$(pwd)/grub-dist"
+  ./configure --target="$i" --with-platform="$j" --enable-grub-mkfont "${rust_opts[@]}" --prefix="$(pwd)/grub-dist"
 fi
 
 if [ -n "${COVERITY_SCAN:-}" ]; then
