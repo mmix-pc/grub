@@ -33,6 +33,8 @@
 
 #ifdef GRUB_UTIL
 #include <grub/emu/hostdisk.h>
+#else
+#include <grub/crypto_cred_registry.h>
 #endif
 
 GRUB_MOD_LICENSE ("GPLv3+");
@@ -1310,6 +1312,15 @@ grub_cryptodisk_scan_device_real (const char *name,
   if (cargs->hdr_file != NULL)
     source->read_hook = NULL;
 
+#ifndef GRUB_UTIL
+  if (cargs->key_data && dev)
+    {
+      grub_err_t err;
+      err = grub_crypto_cred_registry_set (dev->uuid, (const char *)cargs->key_data, cargs->key_len, NULL);
+      if (err)
+	grub_print_error ();
+    }
+#endif
   if (askpass)
     {
       grub_memset (cargs->key_data, 0, cargs->key_len);
