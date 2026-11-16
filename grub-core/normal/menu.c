@@ -33,6 +33,7 @@
 #include <grub/gfxterm.h>
 #include <grub/dl.h>
 #include <grub/safemath.h>
+#include <grub/crypto_cred_registry.h>
 
 /* Time to delay after displaying an error message about a default/fallback
    entry failing to boot.  */
@@ -628,11 +629,15 @@ run_menu (grub_menu_t menu, int nested, int *auto_boot, int *notify_boot)
 	    {
 	      entry = get_entry_index_by_hotkey (menu, key);
 	      if (entry >= 0)
-		break;
+		{
+		  grub_crypto_cred_registry_clear_all_if_tpm_present ();
+		  break;
+		}
 	    }
 	  if (grub_key_is_interrupt (key))
 	    {
 	      timeout = -1;
+	      grub_crypto_cred_registry_clear_all_if_tpm_present ();
 	      break;
 	    }
 
@@ -714,6 +719,11 @@ run_menu (grub_menu_t menu, int nested, int *auto_boot, int *notify_boot)
 	      grub_env_unset ("fallback");
 	      clear_timeout ();
 	    }
+
+	  /* Timeout is interrupted by external input, Forget tpmkey if timeout
+	   * is not cut by enter */
+	  if (c != '\n' && c != '\r')
+	      grub_crypto_cred_registry_clear_all_if_tpm_present ();
 
 	  switch (c)
 	    {

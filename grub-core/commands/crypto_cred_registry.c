@@ -32,7 +32,7 @@ GRUB_MOD_LICENSE ("GPLv3+");
 grub_crypto_cred_registry_entry_t *crypto_cred_registry;
 
 grub_err_t
-grub_crypto_cred_registry_set (const char *uuid, const char *data, grub_size_t data_len, const char * const *sources)
+grub_crypto_cred_registry_set (const char *uuid, const char *data, grub_size_t data_len, const char * const *sources, int is_tpm_backed)
 {
   grub_crypto_cred_registry_entry_t *entry = NULL;
   char *data_copy = NULL;
@@ -116,6 +116,10 @@ grub_crypto_cred_registry_set (const char *uuid, const char *data, grub_size_t d
       entry->sources = sources_copy;
     }
 
+  /* Sticky: once a key came from the TPM, it stays TPM-backed. */
+  if (is_tpm_backed >= 0)
+    entry->is_tpm_backed |= is_tpm_backed;
+
   return GRUB_ERR_NONE;
 
  fail:
@@ -165,6 +169,26 @@ grub_crypto_cred_registry_clear_all (void)
     }
 }
 
+static int
+crypto_cred_registry_has_tpm_entry (void)
+{
+  grub_crypto_cred_registry_entry_t *entry;
+
+  FOR_LIST_ELEMENTS (entry, crypto_cred_registry)
+    if (entry->is_tpm_backed)
+      return 1;
+
+  return 0;
+}
+
+void
+grub_crypto_cred_registry_clear_all_if_tpm_present (void)
+{
+  /* Discard all keys if any of them is tpm */
+  if (crypto_cred_registry_has_tpm_entry ())
+    grub_crypto_cred_registry_clear_all ();
+}
+
 /*
  * initramfs_keyfile CRYPTOUUID KEYFILEPATH [KEYFILEPATH...]
  * Instructs GRUB to pass its key for the unlocked cryptodisk with the given
@@ -204,7 +228,7 @@ grub_cmd_initramfs_keyfile (grub_command_t c __attribute__ ((unused)),
   path[argc - 1] = NULL;
 
   /* Only record the paths; the key itself is filled in when the disk is unlocked. */
-  return grub_crypto_cred_registry_set (argv[0], NULL, 0, path);
+  return grub_crypto_cred_registry_set (argv[0], NULL, 0, path, -1);
 }
 
 static grub_command_t cmd_keyfile;

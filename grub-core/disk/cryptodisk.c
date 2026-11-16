@@ -1076,6 +1076,9 @@ grub_cryptodisk_scan_device_real (const char *name,
   struct cryptodisk_read_hook_ctx read_hook_data = {0};
   int askpass = 0;
   char *part = NULL;
+#ifndef GRUB_UTIL
+  int is_tpmkey = 0;
+#endif
 
   dev = grub_cryptodisk_get_by_source_disk (source);
 
@@ -1194,6 +1197,7 @@ grub_cryptodisk_scan_device_real (const char *name,
 		goto error;
 #ifndef GRUB_UTIL
 	      grub_cli_set_auth_needed ();
+	      is_tpmkey = 1;
 #endif
 	      goto cleanup;
 	    }
@@ -1316,7 +1320,7 @@ grub_cryptodisk_scan_device_real (const char *name,
   if (cargs->key_data && dev)
     {
       grub_err_t err;
-      err = grub_crypto_cred_registry_set (dev->uuid, (const char *)cargs->key_data, cargs->key_len, NULL);
+      err = grub_crypto_cred_registry_set (dev->uuid, (const char *)cargs->key_data, cargs->key_len, NULL, is_tpmkey);
       if (err)
 	grub_print_error ();
     }
@@ -1908,6 +1912,10 @@ grub_cryptodisk_erasesecrets (void)
 {
   grub_cryptodisk_t i;
   grub_uint8_t *buf;
+
+#ifndef GRUB_UTIL
+  grub_crypto_cred_registry_clear_all ();
+#endif
 
   buf = grub_zalloc (GRUB_CRYPTODISK_MAX_KEYLEN);
   if (buf == NULL)

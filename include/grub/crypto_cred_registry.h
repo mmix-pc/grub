@@ -30,13 +30,17 @@ typedef struct grub_crypto_cred_registry_entry
   char **sources;
   char *data;
   grub_size_t data_len;
+  int is_tpm_backed;
 } grub_crypto_cred_registry_entry_t;
 
 extern grub_crypto_cred_registry_entry_t *EXPORT_VAR (crypto_cred_registry);
 
 grub_err_t
-grub_crypto_cred_registry_set (const char *uuid, const char *data, grub_size_t data_len, const char * const *sources);
+grub_crypto_cred_registry_set (const char *uuid, const char *data, grub_size_t data_len, const char * const *sources, int is_tpm_backed);
 
 void
 grub_crypto_cred_registry_clear_all (void);
+
+void
+grub_crypto_cred_registry_clear_all_if_tpm_present (void);
 #endif /* ! GRUB_CRYPTO_CRED_REGISTRY_HEADER */
