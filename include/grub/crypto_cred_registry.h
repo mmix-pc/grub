@@ -37,4 +37,6 @@ extern grub_crypto_cred_registry_entry_t *EXPORT_VAR (crypto_cred_registry);
 grub_err_t
 grub_crypto_cred_registry_set (const char *uuid, const char *data, grub_size_t data_len, const char * const *sources);
 
+void
+grub_crypto_cred_registry_clear_all (void);
 #endif /* ! GRUB_CRYPTO_CRED_REGISTRY_HEADER */

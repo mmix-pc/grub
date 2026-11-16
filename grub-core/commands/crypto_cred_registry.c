@@ -133,6 +133,38 @@ grub_crypto_cred_registry_set (const char *uuid, const char *data, grub_size_t d
   return grub_errno;
 }
 
+static void
+crypto_cred_registry_entry_free (grub_crypto_cred_registry_entry_t *entry)
+{
+  if (entry->data)
+    grub_memset (entry->data, 0, entry->data_len);
+  grub_free (entry->data);
+  grub_free (entry->id);
+
+  if (entry->sources)
+    {
+      grub_size_t i;
+
+      for (i = 0; entry->sources[i]; i++)
+	grub_free (entry->sources[i]);
+      grub_free (entry->sources);
+    }
+
+  grub_free (entry);
+}
+
+void
+grub_crypto_cred_registry_clear_all (void)
+{
+  grub_crypto_cred_registry_entry_t *entry, *next;
+
+  FOR_LIST_ELEMENTS_SAFE (entry, next, crypto_cred_registry)
+    {
+      grub_list_remove (GRUB_AS_LIST (entry));
+      crypto_cred_registry_entry_free (entry);
+    }
+}
+
 /*
  * initramfs_keyfile CRYPTOUUID KEYFILEPATH [KEYFILEPATH...]
  * Instructs GRUB to pass its key for the unlocked cryptodisk with the given

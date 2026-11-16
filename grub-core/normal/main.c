@@ -37,6 +37,7 @@
 #include <grub/charset.h>
 #include <grub/script_sh.h>
 #include <grub/bufio.h>
+#include <grub/crypto_cred_registry.h>
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
@@ -477,6 +478,7 @@ grub_cmdline_run (int nested, int force_auth)
       return;
     }
 
+  grub_crypto_cred_registry_clear_all ();
   grub_normal_reader_init (nested);
 
   while (1)
