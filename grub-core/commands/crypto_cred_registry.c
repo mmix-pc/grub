@@ -31,12 +31,91 @@ GRUB_MOD_LICENSE ("GPLv3+");
 
 grub_crypto_cred_registry_entry_t *crypto_cred_registry;
 
+static int
+is_disk_unprotected (grub_disk_t disk)
+{
+  grub_command_t cmd;
+  char *disk_str;
+  grub_size_t disk_str_len;
+  int res;
+
+  if (disk->dev->id == GRUB_DISK_DEVICE_CRYPTODISK_ID)
+    return 0; /* This is (crypto*) disk */
+
+  if (disk->dev->id == GRUB_DISK_DEVICE_DISKFILTER_ID)
+    {
+      char opt[] = "--quiet";
+      char *args[2];
+
+      cmd = grub_command_find ("cryptocheck");
+      if (!cmd) /* No diskfilter module loaded for some reason */
+        return 1;
+
+      disk_str_len = grub_strlen (disk->name) + 2 + 1;
+      disk_str = grub_malloc (disk_str_len);
+      if (!disk_str) /* Something is wrong, better report as unencrypted */
+        return 1;
+
+      grub_snprintf (disk_str, disk_str_len, "(%s)", disk->name);
+      args[0] = opt;
+      args[1] = disk_str;
+      res = cmd->func (cmd, 2, args);
+      grub_free (disk_str);
+      return (res != GRUB_ERR_NONE); /* GRUB_ERR_NONE for encrypted */
+    }
+  return 1;
+}
+
+static grub_file_t
+grub_cred_guard_open (grub_file_t io,
+		enum grub_file_type type __attribute__ ((unused)))
+{
+  grub_disk_t disk;
+
+  if (!io)
+    return io;
+
+  disk = io->device ? io->device->disk : NULL;
+
+  if (disk &&
+      (disk->dev->id == GRUB_DISK_DEVICE_MEMDISK_ID
+       || disk->dev->id == GRUB_DISK_DEVICE_PROCFS_ID))
+    return io;
+
+  /* Ensure second stage files is in a protected location or grub won't hand
+   * over the key and discards it */
+  switch (type & GRUB_FILE_TYPE_MASK)
+    {
+      case GRUB_FILE_TYPE_ACPI_TABLE:
+      case GRUB_FILE_TYPE_CONFIG:
+      case GRUB_FILE_TYPE_DEVICE_TREE_IMAGE:
+      case GRUB_FILE_TYPE_FONT:
+      case GRUB_FILE_TYPE_GRUB_MODULE:
+      case GRUB_FILE_TYPE_GRUB_MODULE_LIST:
+      case GRUB_FILE_TYPE_LINUX_KERNEL:
+      case GRUB_FILE_TYPE_LINUX_INITRD:
+      case GRUB_FILE_TYPE_LOADENV:
+      case GRUB_FILE_TYPE_THEME:
+	if (!disk || is_disk_unprotected (disk))
+	  {
+	    grub_crypto_cred_registry_clear_all ();
+	    grub_errno = GRUB_ERR_NONE;
+	  }
+	break;
+      default:
+	break;
+    }
+
+  return io;
+}
+
 grub_err_t
 grub_crypto_cred_registry_set (const char *uuid, const char *data, grub_size_t data_len, const char * const *sources, int is_tpm_backed)
 {
   grub_crypto_cred_registry_entry_t *entry = NULL;
   char *data_copy = NULL;
   char **sources_copy = NULL;
+  static int registered_filter = 0;
 
   if (!uuid)
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("UUID is required"));
@@ -119,6 +198,18 @@ grub_crypto_cred_registry_set (const char *uuid, const char *data, grub_size_t d
   /* Sticky: once a key came from the TPM, it stays TPM-backed. */
   if (is_tpm_backed >= 0)
     entry->is_tpm_backed |= is_tpm_backed;
+
+  /*
+   * The credential guard filter runs on every file open. The overhead is
+   * small, but there is no reason to pay it when there is nothing to protect,
+   * so register it dynamically, only once a key is actually cached in memory.
+   * Entries that only record keyfile paths (no data yet) don't need it.
+   */
+  if (entry->data && !registered_filter)
+    {
+      grub_file_filter_register (GRUB_FILE_FILTER_CRED_GUARD, grub_cred_guard_open);
+      registered_filter = 1;
+    }
 
   return GRUB_ERR_NONE;
 
@@ -238,10 +329,12 @@ GRUB_MOD_INIT(crypto_cred_registry)
   cmd_keyfile = grub_register_command ("initramfs_keyfile", grub_cmd_initramfs_keyfile,
 				       N_("CRYPTOUUID KEYFILEPATH [KEYFILEPATH...]"),
 				       N_("Pass the key of a cryptodisk to the initramfs at the given paths."));
+  grub_dl_set_persistent (mod);
 }
 
 GRUB_MOD_FINI(crypto_cred_registry)
 {
+  grub_file_filter_unregister (GRUB_FILE_FILTER_CRED_GUARD);
   grub_unregister_command (cmd_keyfile);
 }
 
