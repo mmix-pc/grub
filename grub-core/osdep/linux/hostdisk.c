@@ -299,7 +299,12 @@ grub_hostdisk_flush_initial_buffer (const char *os_dev)
 
   fd = open (os_dev, O_RDONLY);
   if (fd >= 0 && fstat (fd, &st) >= 0 && S_ISBLK (st.st_mode))
-    ioctl (fd, BLKFLSBUF, 0);
+    if (ioctl (fd, BLKFLSBUF, 0))
+      {
+	close (fd);
+	grub_error (GRUB_ERR_BAD_DEVICE,
+		    "cannot flush buffer cache `%s'", os_dev);
+      }
   if (fd >= 0)
     close (fd);
 }
@@ -390,7 +395,13 @@ grub_util_fd_open_device (const grub_disk_t disk, grub_disk_addr_t sector, int f
 	data->fd = fd;
 
 	if (data->is_disk)
-	  ioctl (data->fd, BLKFLSBUF, 0);
+	  if (ioctl (data->fd, BLKFLSBUF, 0))
+	    {
+	      close (fd);
+	      grub_error (GRUB_ERR_BAD_DEVICE,
+			  "cannot flush buffer cache `%s'", dev);
+	      return -1;
+	    }
       }
 
     if (is_partition)
