@@ -17,10 +17,10 @@
  *  along with GRUB.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "tss2_types.h"
 #ifndef GRUB_TPM2_COMMANDS_HEADER
 #define GRUB_TPM2_COMMANDS_HEADER 1
 
+#include "tss2_types.h"
 #include <tss2_structs.h>
 
 extern TPM_RC_t
