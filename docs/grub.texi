@@ -3704,6 +3704,12 @@ in turn until one is found.  Each mode should be either @samp{auto},
 @samp{@var{width}x@var{height}}, or
 @samp{@var{width}x@var{height}x@var{depth}}.
 
+Prefix a mode with @samp{limit=} to specify maximum width and height
+instead of exact dimensions.  Only EFI GOP supports this prefix.
+For example, @samp{limit=1920x1080} requests a mode no larger than that on
+either dimension. This can be useful to keep a single bitmap font size
+readable on arbitrary displays.
+
 
 @node gfxpayload
 @subsection gfxpayload

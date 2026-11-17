@@ -488,9 +488,10 @@ grub_video_edid_preferred_mode (struct grub_video_edid_info *edid_info,
   return grub_error (GRUB_ERR_BAD_DEVICE, "no preferred mode available");
 }
 
-/* Parse <width>x<height>[x<depth>]*/
+/* Parse [limit=]<width>x<height>[x<depth>].  */
 static grub_err_t
-parse_modespec (const char *current_mode, int *width, int *height, int *depth)
+parse_modespec (const char *current_mode, int *width, int *height, int *depth,
+                unsigned int *flags)
 {
   const char *value;
   const char *param = current_mode;
@@ -501,6 +502,12 @@ parse_modespec (const char *current_mode, int *width, int *height, int *depth)
     {
       *width = *height = 0;
       return GRUB_ERR_NONE;
+    }
+
+  if (grub_strncmp (param, "limit=", sizeof ("limit=") - 1) == 0)
+    {
+      param += sizeof ("limit=") - 1;
+      *flags |= GRUB_VIDEO_MODE_TYPE_LIMIT;
     }
 
   /* Find width value.  */
@@ -640,7 +647,7 @@ grub_video_set_mode (const char *modestring,
       int height = -1;
       int depth = -1;
       grub_err_t err;
-      unsigned int flags = modevalue;
+      unsigned int result_flags, flags = modevalue;
       unsigned int flagmask = modemask;
 
       /* Use last next_mode as current mode.  */
@@ -688,7 +695,7 @@ grub_video_set_mode (const char *modestring,
 	    continue;
 	}
 
-      err = parse_modespec (current_mode, &width, &height, &depth);
+      err = parse_modespec (current_mode, &width, &height, &depth, &flags);
       if (err)
 	{
 	  /* Free memory before returning.  */
@@ -721,7 +728,10 @@ grub_video_set_mode (const char *modestring,
       for (p = grub_video_adapter_list; p; p = p->next)
 	{
 	  struct grub_video_mode_info mode_info;
-          unsigned int result_flags;
+
+	  if ((p->capabilities & GRUB_VIDEO_CAPABILITIES_LIMIT) == 0
+	      && (flags & GRUB_VIDEO_MODE_TYPE_LIMIT) != 0)
+	    continue;
 
 	  grub_memset (&mode_info, 0, sizeof (mode_info));
 
