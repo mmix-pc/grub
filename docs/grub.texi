@@ -1616,6 +1616,53 @@ check for encrypted disks and generate additional commands needed to access
 them during boot.  Note that in this case unattended boot is not possible
 because GRUB will wait for passphrase to unlock encrypted container.
 
+@item GRUB_INITRAMFS_KEYFILE
+Whitespace-separated list of absolute key file paths to inject into the
+initramfs when GRUB has already unlocked an encrypted disk.
+
+This option is intended to avoid entering the same passphrase twice:
+once in GRUB (to unlock encrypted boot content), and again in initramfs
+(to unlock encrypted root, swap, or other volumes).
+
+When set, @command{grub-mkconfig} emits @code{initramfs_keyfile}
+commands in @file{grub.cfg} for encrypted devices detected for
+@file{/boot}.  During boot, after a cryptodisk is unlocked, GRUB passes
+the unlocked key to the initramfs at the configured paths.
+
+Requirements and limits:
+
+@itemize @bullet
+@item
+@samp{GRUB_ENABLE_CRYPTODISK=y} must also be set.
+@item
+Each path must be absolute.
+@item
+At most 8 paths are supported.
+@end itemize
+
+Example:
+
+@example
+GRUB_ENABLE_CRYPTODISK=y
+GRUB_INITRAMFS_KEYFILE="/etc/cryptsetup-keys.d/cr_root.key /etc/cryptsetup-keys.d/cr_swap.key"
+@end example
+
+After updating @file{/etc/default/grub}, regenerate @file{grub.cfg} with
+@command{grub-mkconfig}.  Ensure your initramfs configuration expects the
+same key file paths.
+
+Quick setup flow:
+@enumerate
+@item Set @samp{GRUB_ENABLE_CRYPTODISK=y}.
+@item Set absolute paths in @samp{GRUB_INITRAMFS_KEYFILE}.
+@item Run @command{grub-mkconfig} to regenerate @file{grub.cfg}.
+@item Ensure initramfs unlock logic uses the same paths.
+@end enumerate
+
+For security, GRUB may discard cached credentials on interactive
+interruption or when loading boot-chain files from unprotected storage.
+In those cases, a second prompt can reappear by design.
+
 @item GRUB_INIT_TUNE
 Play a tune on the speaker when GRUB starts.  This is particularly useful
 for users unable to see the screen.  The value of this option is passed
@@ -6939,6 +6986,7 @@ you forget a command, you can run the command @command{help}
 * hashsum::                     Compute or check hash checksum
 * help::                        Show help messages
 * hexdump::                     Show raw contents of a file or memory
+* initramfs_keyfile::           Configure initramfs key injection paths
 * insmod::                      Insert a module
 * keystatus::                   Check key modifier status
 * list_env::                    List variables in environment block
@@ -7584,6 +7632,10 @@ On the EFI platform, GRUB tries to erase master keys from memory when the crypto
 module is unloaded or the command @command{exit} is executed. All secrets remain in
 memory when the command @command{chainloader} is issued, because execution can
 return to GRUB on the EFI platform.
+
+For a top-level one-passphrase workflow (GRUB unlock + initramfs key reuse),
+see the @samp{GRUB_INITRAMFS_KEYFILE} option in @ref{Simple configuration}
+and the @command{initramfs_keyfile} command (@pxref{initramfs_keyfile}).
 @end deffn
 
 @node cutmem
@@ -8057,6 +8109,24 @@ data is allowed when lockdown is enforced.
 
 @deffn Command insmod module
 Insert the dynamic GRUB module called @var{module}.
+@end deffn
+
+
+@node initramfs_keyfile
+@subsection initramfs_keyfile
+
+@deffn Command initramfs_keyfile CRYPTOUUID KEYFILEPATH [KEYFILEPATH...]
+Register one or more initramfs key file paths for the encrypted disk
+identified by @var{CRYPTOUUID}.  When that disk is unlocked by GRUB,
+its unlocked key may be injected at the configured paths so initramfs
+can reuse it and avoid a second passphrase prompt.
+
+Constraints:
+@itemize @bullet
+@item At least one path is required.
+@item At most 8 paths are accepted.
+@item Paths must match what initramfs expects for root/swap unlock.
+@end itemize
 @end deffn
 
 
