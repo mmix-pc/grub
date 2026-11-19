@@ -413,6 +413,56 @@ grub_efi_get_memory_map (grub_efi_uintn_t *memory_map_size,
     return -1;
 }
 
+#ifdef GRUB_EFI_HEAP_RELOCATION_REACH
+/* Keep the window this far from the edge of the relocation reach, so
+   that offsets stay clear of the rounding of HI20/LO12 pairs.  */
+#define HEAP_WINDOW_MARGIN	0x100000
+
+static grub_addr_t heap_window_lo, heap_window_hi;
+static int heap_window_valid;
+
+/* Compute, once, the window [*LO, *HI) where the heap is preferably
+   allocated.  Modules call into the kernel and into each other, so
+   the image and the whole heap must fit within the reach of a single
+   relocation: the window is centred on the loaded image and spans
+   GRUB_EFI_HEAP_RELOCATION_REACH minus a margin.  Both edges are
+   page-aligned.  Without the loaded-image protocol, or with an image
+   too large to leave room around it, the window is unrestricted.  */
+static void
+grub_efi_heap_bounds (grub_addr_t *lo, grub_addr_t *hi)
+{
+  grub_efi_loaded_image_t *image;
+  grub_addr_t base, end, span, slack;
+
+  if (heap_window_valid)
+    goto out;
+
+  heap_window_lo = 0;
+  heap_window_hi = ~(grub_addr_t) 0;
+  heap_window_valid = 1;
+
+  image = grub_efi_get_loaded_image (grub_efi_image_handle);
+  if (! image)
+    goto out;
+
+  base = (grub_addr_t) image->image_base;
+  end = base + (grub_addr_t) image->image_size;
+  span = GRUB_EFI_HEAP_RELOCATION_REACH - HEAP_WINDOW_MARGIN;
+  if (image->image_size >= span)
+    goto out;
+
+  slack = (span - image->image_size) / 2;
+  heap_window_lo = base > slack ? base - slack : 0;
+  heap_window_hi = end > ~(grub_addr_t) 0 - slack ? ~(grub_addr_t) 0 : end + slack;
+  heap_window_lo = ALIGN_UP (heap_window_lo, GRUB_EFI_PAGE_SIZE);
+  heap_window_hi = ALIGN_DOWN (heap_window_hi, GRUB_EFI_PAGE_SIZE);
+
+ out:
+  *lo = heap_window_lo;
+  *hi = heap_window_hi;
+}
+#endif
+
 /* Sort the memory map in place.  */
 static void
 sort_memory_map (grub_efi_memory_descriptor_t *memory_map,
@@ -421,6 +471,13 @@ sort_memory_map (grub_efi_memory_descriptor_t *memory_map,
 {
   grub_efi_memory_descriptor_t *d1;
   grub_efi_memory_descriptor_t *d2;
+#ifdef GRUB_EFI_HEAP_RELOCATION_REACH
+  grub_addr_t heap_lo, heap_hi;
+
+  grub_efi_heap_bounds (&heap_lo, &heap_hi);
+  grub_dprintf ("mm", "heap window [0x%" PRIxGRUB_ADDR ", 0x%" PRIxGRUB_ADDR ")\n",
+		heap_lo, heap_hi);
+#endif
 
   for (d1 = memory_map;
        d1 < memory_map_end;
@@ -432,6 +489,29 @@ sort_memory_map (grub_efi_memory_descriptor_t *memory_map,
 	   d2 < memory_map_end;
 	   d2 = NEXT_MEMORY_DESCRIPTOR (d2, desc_size))
 	{
+#ifdef GRUB_EFI_HEAP_RELOCATION_REACH
+	  /* Keep regions overlapping the window ahead of the ones
+	     outside it; within each group, order by size as before.
+	     Out-of-window regions are still used when the window does
+	     not contain enough free memory.  */
+	  {
+	    int max_in = ((grub_addr_t) max_desc->physical_start
+			  + PAGES_TO_BYTES (max_desc->num_pages) > heap_lo
+			  && (grub_addr_t) max_desc->physical_start < heap_hi);
+	    int d2_in = ((grub_addr_t) d2->physical_start
+			 + PAGES_TO_BYTES (d2->num_pages) > heap_lo
+			 && (grub_addr_t) d2->physical_start < heap_hi);
+
+	    if (max_in && ! d2_in)
+	      continue;
+	    if (! max_in && d2_in)
+	      {
+		max_desc = d2;
+		continue;
+	      }
+	  }
+#endif
+
 	  if (max_desc->num_pages < d2->num_pages)
 	    max_desc = d2;
 	}
@@ -535,6 +615,8 @@ add_memory_regions (grub_efi_memory_descriptor_t *memory_map,
 			    "Memory starting at %p (%u pages) marked as free, but EFI would not allocate",
 			    (void *) ((grub_addr_t) start), (unsigned) pages);
 
+      grub_dprintf ("mm", "adding heap region at %p (%" PRIuGRUB_UINT64_T
+		    " pages)\n", addr, pages);
       grub_mm_init_region (addr, PAGES_TO_BYTES (pages));
 
       required_pages -= pages;
