@@ -527,6 +527,57 @@ sort_memory_map (grub_efi_memory_descriptor_t *memory_map,
     }
 }
 
+#ifdef GRUB_EFI_HEAP_RELOCATION_REACH
+/* Split DESC in place at the edges of the heap allocation window
+   [LO, HI), so that every resulting descriptor is either wholly
+   in-window or wholly outside it.  The sort can then prefer the
+   in-window part of the region and keep the parts outside as
+   fallbacks.  The in-window part stays at DESC, the parts below
+   and above the window follow it.  Return the position where the
+   next descriptor is to be written.
+
+   A region crossing no edge is left as is.  Regions do not
+   overlap, so at most one region crosses each edge and at most
+   two extra descriptors are written per memory map.  */
+static grub_efi_memory_descriptor_t *
+split_descriptor_at_window (grub_efi_memory_descriptor_t *desc,
+			    grub_efi_uintn_t desc_size,
+			    grub_addr_t lo,
+			    grub_addr_t hi)
+{
+  grub_efi_memory_descriptor_t orig = *desc;
+  grub_addr_t start = orig.physical_start;
+  grub_addr_t end = start + PAGES_TO_BYTES (orig.num_pages);
+  grub_addr_t in_start, in_end;
+
+  if (end <= lo || start >= hi || (start >= lo && end <= hi))
+    return NEXT_MEMORY_DESCRIPTOR (desc, desc_size);
+
+  in_start = start > lo ? start : lo;
+  in_end = end < hi ? end : hi;
+
+  desc->physical_start = in_start;
+  desc->num_pages = BYTES_TO_PAGES_DOWN (in_end - in_start);
+  desc = NEXT_MEMORY_DESCRIPTOR (desc, desc_size);
+
+  if (start < in_start)
+    {
+      *desc = orig;
+      desc->num_pages = BYTES_TO_PAGES_DOWN (in_start - start);
+      desc = NEXT_MEMORY_DESCRIPTOR (desc, desc_size);
+    }
+  if (end > in_end)
+    {
+      *desc = orig;
+      desc->physical_start = in_end;
+      desc->num_pages = BYTES_TO_PAGES_DOWN (end - in_end);
+      desc = NEXT_MEMORY_DESCRIPTOR (desc, desc_size);
+    }
+
+  return desc;
+}
+#endif
+
 /* Filter the descriptors. GRUB needs only available memory.  */
 static grub_efi_memory_descriptor_t *
 filter_memory_map (grub_efi_memory_descriptor_t *memory_map,
@@ -536,6 +587,11 @@ filter_memory_map (grub_efi_memory_descriptor_t *memory_map,
 {
   grub_efi_memory_descriptor_t *desc;
   grub_efi_memory_descriptor_t *filtered_desc;
+#ifdef GRUB_EFI_HEAP_RELOCATION_REACH
+  grub_addr_t heap_lo, heap_hi;
+
+  grub_efi_heap_bounds (&heap_lo, &heap_hi);
+#endif
 
   for (desc = memory_map, filtered_desc = filtered_memory_map;
        desc < memory_map_end;
@@ -570,7 +626,12 @@ filter_memory_map (grub_efi_memory_descriptor_t *memory_map,
 	  if (filtered_desc->num_pages == 0)
 	    continue;
 
+#ifdef GRUB_EFI_HEAP_RELOCATION_REACH
+	  filtered_desc = split_descriptor_at_window (filtered_desc, desc_size,
+						      heap_lo, heap_hi);
+#else
 	  filtered_desc = NEXT_MEMORY_DESCRIPTOR (filtered_desc, desc_size);
+#endif
 	}
     }
 
