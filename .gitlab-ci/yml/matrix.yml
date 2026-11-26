@@ -108,6 +108,7 @@
           - tar_test
           - tpcm_unit_test
           - udf_test
+          - video_modespec_unit_test
           - xfs_test
       - TYPE: non-native
         TEST:

@@ -23,6 +23,8 @@
 #include <grub/mm.h>
 #include <grub/i18n.h>
 
+#include "modespec.h"
+
 GRUB_MOD_LICENSE ("GPLv3+");
 
 /* The list of video adapters registered to system.  */
@@ -488,70 +490,6 @@ grub_video_edid_preferred_mode (struct grub_video_edid_info *edid_info,
   return grub_error (GRUB_ERR_BAD_DEVICE, "no preferred mode available");
 }
 
-/* Parse <width>x<height>[x<depth>]*/
-static grub_err_t
-parse_modespec (const char *current_mode, int *width, int *height, int *depth)
-{
-  const char *value;
-  const char *param = current_mode;
-
-  *width = *height = *depth = -1;
-
-  if (grub_strcmp (param, "auto") == 0)
-    {
-      *width = *height = 0;
-      return GRUB_ERR_NONE;
-    }
-
-  /* Find width value.  */
-  value = param;
-  param = grub_strchr(param, 'x');
-  if (param == NULL)
-    return grub_error (GRUB_ERR_BAD_ARGUMENT,
-		       N_("invalid video mode specification `%s'"),
-		       current_mode);
-
-  param++;
-
-  *width = grub_strtoul (value, 0, 0);
-  if (grub_errno != GRUB_ERR_NONE)
-      return grub_error (GRUB_ERR_BAD_ARGUMENT,
-			 N_("invalid video mode specification `%s'"),
-			 current_mode);
-
-  /* Find height value.  */
-  value = param;
-  param = grub_strchr(param, 'x');
-  if (param == NULL)
-    {
-      *height = grub_strtoul (value, 0, 0);
-      if (grub_errno != GRUB_ERR_NONE)
-	return grub_error (GRUB_ERR_BAD_ARGUMENT,
-			   N_("invalid video mode specification `%s'"),
-			   current_mode);
-    }
-  else
-    {
-      /* We have optional color depth value.  */
-      param++;
-
-      *height = grub_strtoul (value, 0, 0);
-      if (grub_errno != GRUB_ERR_NONE)
-	return grub_error (GRUB_ERR_BAD_ARGUMENT,
-			   N_("invalid video mode specification `%s'"),
-			   current_mode);
-
-      /* Convert color depth value.  */
-      value = param;
-      *depth = grub_strtoul (value, 0, 0);
-      if (grub_errno != GRUB_ERR_NONE)
-	return grub_error (GRUB_ERR_BAD_ARGUMENT,
-			   N_("invalid video mode specification `%s'"),
-			   current_mode);
-    }
-  return GRUB_ERR_NONE;
-}
-
 grub_err_t
 grub_video_set_mode (const char *modestring,
 		     unsigned int modemask,
@@ -688,7 +626,7 @@ grub_video_set_mode (const char *modestring,
 	    continue;
 	}
 
-      err = parse_modespec (current_mode, &width, &height, &depth);
+      err = grub_video_parse_modespec (current_mode, &width, &height, &depth);
       if (err)
 	{
 	  /* Free memory before returning.  */
