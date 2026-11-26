@@ -30,6 +30,8 @@ video_modespec_test (void)
     int width, height, depth;
   } valid[] = {
     { "auto", 0, 0, -1 },
+    { "0x0", 0, 0, -1 },
+    { "0x0x0", 0, 0, -1 },
     { "1024x768", 1024, 768, -1 },
 
     /* Whitespace is allowed */

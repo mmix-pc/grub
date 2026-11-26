@@ -43,6 +43,10 @@ parse_modespec_int (const char *str, const char *until, unsigned long max)
 
 #define PARSED_DEPTH_MASK (GRUB_VIDEO_MODE_TYPE_DEPTH_MASK >> GRUB_VIDEO_MODE_TYPE_DEPTH_POS)
 
+/* Would be rejected as ambiguous hex, but actually used in the wild. */
+#define AUTO_ALIAS1 "0x0"
+#define AUTO_ALIAS2 "0x0x0"
+
 /* Parse <width>x<height>[x<depth>].  */
 grub_err_t
 grub_video_parse_modespec (const char *current_mode, int *width,
@@ -54,7 +58,9 @@ grub_video_parse_modespec (const char *current_mode, int *width,
   end = param + grub_strlen (param);
   *width = *height = *depth = -1;
 
-  if (grub_strcmp (param, "auto") == 0)
+  if (grub_strcmp (param, "auto") == 0
+      || grub_strcmp (param, AUTO_ALIAS1) == 0
+      || grub_strcmp (param, AUTO_ALIAS2) == 0)
     {
       *width = *height = 0;
       return GRUB_ERR_NONE;
