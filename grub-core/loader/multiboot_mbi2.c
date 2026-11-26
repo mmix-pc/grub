@@ -1072,7 +1072,6 @@ grub_multiboot2_add_module (grub_addr_t start, grub_size_t size,
       return grub_errno;
     }
   newmod->cmdline_size = len;
-  total_modcmd += ALIGN_UP (len, MULTIBOOT_TAG_ALIGN);
 
   err = grub_create_loader_cmdline (argc, argv, newmod->cmdline,
 				    newmod->cmdline_size, GRUB_VERIFY_MODULE_CMDLINE);
@@ -1090,6 +1089,7 @@ grub_multiboot2_add_module (grub_addr_t start, grub_size_t size,
   modules_last = newmod;
 
   modcnt++;
+  total_modcmd += ALIGN_UP (len, MULTIBOOT_TAG_ALIGN);
 
   return GRUB_ERR_NONE;
 }
