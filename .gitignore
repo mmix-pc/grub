@@ -214,6 +214,7 @@ widthspec.bin
 /grub_cmd_sleep
 /grub_cmd_test
 /grub_cmd_tr
+/grub_fstest_compression_test
 /grub_fstest_init.c
 /grub_fstest_init.h
 /grub_func_test

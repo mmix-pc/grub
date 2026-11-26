@@ -76,6 +76,7 @@ enum {
 
 static grub_disk_addr_t skip, leng;
 static int uncompress = 0;
+static grub_file_filter_id_t compression_filter = GRUB_FILE_FILTER_MAX;
 
 static void
 read_file (char *pathname, int (*hook) (grub_off_t ofs, char *buf, int len, void *hook_arg), void *hook_arg)
@@ -512,6 +513,11 @@ fstest (int n)
     }
 }
 
+enum
+  {
+    OPTION_COMPRESSION_FILTER = 0x301
+  };
+
 static struct argp_option options[] = {
   {0,          0, 0      , OPTION_DOC, N_("Commands:"), 1},
   {N_("ls PATH"),  0, 0      , OPTION_DOC, N_("List files in PATH."), 1},
@@ -535,6 +541,10 @@ static struct argp_option options[] = {
    N_("FILE|prompt"), 0, N_("Load zfs crypto key."),                 2},
   {"verbose",   'v', NULL, 0, N_("print verbose messages."), 2},
   {"uncompress", 'u', NULL, 0, N_("Uncompress data."), 2},
+  {"compression-filter", OPTION_COMPRESSION_FILTER, N_("NAME"), 0,
+   /* TRANSLATORS: The filter names are keywords.  */
+   N_("Uncompress data using only NAME (gzip, xz, lzop or zstd), "
+      "overriding --uncompress."), 2},
   {0, 0, 0, 0, 0, 0}
 };
 
@@ -635,6 +645,20 @@ argp_parser (int key, char *arg, struct argp_state *state)
       return 0;
 
     case 'u':
+      uncompress = 1;
+      return 0;
+
+    case OPTION_COMPRESSION_FILTER:
+      if (strcmp (arg, "gzip") == 0)
+	compression_filter = GRUB_FILE_FILTER_GZIO;
+      else if (strcmp (arg, "xz") == 0)
+	compression_filter = GRUB_FILE_FILTER_XZIO;
+      else if (strcmp (arg, "lzop") == 0)
+	compression_filter = GRUB_FILE_FILTER_LZOPIO;
+      else if (strcmp (arg, "zstd") == 0)
+	compression_filter = GRUB_FILE_FILTER_ZSTDIO;
+      else
+	grub_util_error (_("unknown compression filter `%s'"), arg);
       uncompress = 1;
       return 0;
 
@@ -757,6 +781,16 @@ main (int argc, char *argv[])
   /* Initialize all modules. */
   grub_init_all ();
   grub_gcry_init_all ();
+
+  if (compression_filter != GRUB_FILE_FILTER_MAX)
+    {
+      grub_file_filter_id_t filter;
+
+      for (filter = GRUB_FILE_FILTER_COMPRESSION_FIRST;
+	   filter <= GRUB_FILE_FILTER_COMPRESSION_LAST; filter++)
+	if (filter != compression_filter)
+	  grub_file_filter_unregister (filter);
+    }
 
   if (debug_str)
     grub_env_set ("debug", debug_str);
