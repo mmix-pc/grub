@@ -1061,6 +1061,7 @@ grub_multiboot2_add_module (grub_addr_t start, grub_size_t size,
     return grub_errno;
   newmod->start = start;
   newmod->size = size;
+  newmod->next = NULL;
 
   len = grub_loader_cmdline_size (argc, argv);
 
