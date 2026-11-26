@@ -152,6 +152,18 @@ grub_multiboot2_load (grub_file_t file, const char *filename)
   for (tag = (struct multiboot_header_tag *) (header + 1);
        tag->type != MULTIBOOT_TAG_TYPE_END;
        tag = (struct multiboot_header_tag *) ((grub_uint32_t *) tag + ALIGN_UP (tag->size, MULTIBOOT_TAG_ALIGN) / 4))
+    {
+      if (tag->size < sizeof (*tag))
+	{
+	  grub_free (mld.buffer);
+	  return grub_error (GRUB_ERR_BAD_OS, "invalid multiboot2 tag size");
+	}
+      if ((char *) tag + tag->size
+	  > (char *) mld.buffer + MULTIBOOT_SEARCH)
+	{
+	  grub_free (mld.buffer);
+	  return grub_error (GRUB_ERR_BAD_OS, "multiboot2 tag extends past search region");
+	}
     switch (tag->type)
       {
       case MULTIBOOT_HEADER_TAG_INFORMATION_REQUEST:
@@ -267,6 +279,7 @@ grub_multiboot2_load (grub_file_t file, const char *filename)
 	  }
 	break;
       }
+    }
 
   if (addr_tag && !entry_specified && !(keep_bs && efi_entry_specified))
     {
