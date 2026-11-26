@@ -533,6 +533,7 @@ grub_multiboot_make_mbi (grub_uint32_t *target)
 	  modlist[i].mod_start = cur->start;
 	  modlist[i].mod_end = modlist[i].mod_start + cur->size;
 	  modlist[i].cmdline = ptrdest;
+	  modlist[i].pad = 0;
 	  grub_memcpy (ptrorig, cur->cmdline, cur->cmdline_size);
 	  ptrorig += ALIGN_UP (cur->cmdline_size, 4);
 	  ptrdest += ALIGN_UP (cur->cmdline_size, 4);
