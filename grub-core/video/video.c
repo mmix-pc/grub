@@ -574,6 +574,7 @@ grub_video_set_mode (const char *modestring,
   /* Loop until all modes has been tested out.  */
   while (next_mode != NULL)
     {
+      char *mode_end;
       int width = -1;
       int height = -1;
       int depth = -1;
@@ -588,17 +589,16 @@ grub_video_set_mode (const char *modestring,
       for (; *next_mode; next_mode++)
 	if (*next_mode == ',' || *next_mode == ';')
 	  break;
-      if (*next_mode)
-	{
-	  *next_mode = 0;
-	  next_mode++;
-	}
-      else
-	next_mode = 0;
 
-      /* Skip whitespace.  */
+      mode_end = next_mode;
+      next_mode = *next_mode ? next_mode + 1 : NULL;
+
+      /* Trim whitespace around start and end.  */
       while (grub_isspace (*tmp))
 	tmp++;
+      while (mode_end > tmp && grub_isspace (mode_end[-1]))
+	mode_end--;
+      *mode_end = 0;
 
       /* Initialize token holders.  */
       current_mode = tmp;
