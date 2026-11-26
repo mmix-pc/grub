@@ -2331,6 +2331,14 @@ module = {
 };
 
 module = {
+  name = multiboot_test;
+  common = tests/multiboot_test.c;
+  enable = x86;
+  enable = i386_xen_pvh;
+  enable = mips;
+};
+
+module = {
   name = signature_test;
   common = tests/signature_test.c;
   common = tests/signatures.h;
