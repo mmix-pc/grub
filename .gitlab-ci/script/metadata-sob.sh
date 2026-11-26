@@ -4,12 +4,20 @@ set -eu -o pipefail
 
 sob_fail=0
 
-# Simple SOB regex, currently matching the presense of SOB (case sensitive) and the format
+# Simple SOB regex, currently matching the presence of SOB (case sensitive) and the format
 #
 #     Signed-off-by: NAME LASTNAME <USER@DOMAIN.TOPLEVELDOMAIN>
 #
+# LASTNAME may consist of several whitespace-separated words.
+#
 SOB_FORMAT="Signed-off-by: NAME LASTNAME <USER@DOMAIN.TOPLEVELDOMAIN>"
-SOB_REGEX='^Signed-off-by:[[:space:]]+[^<>[:space:]].*<[^[:space:]<>@]+@[^[:space:]<>@]+\.[^[:space:]<>@]+>\s*$'
+SPACE='[[:space:]]+'
+WORD='[^<>[:space:]]+'
+SOB_NAME="$WORD"
+SOB_LASTNAME="$WORD($SPACE$WORD)*"
+EMAIL_PART='[^<>@[:space:]]+'
+SOB_EMAIL="<$EMAIL_PART@$EMAIL_PART\\.$EMAIL_PART>"
+SOB_REGEX="^Signed-off-by:$SPACE$SOB_NAME$SPACE$SOB_LASTNAME$SPACE$SOB_EMAIL[[:space:]]*\$"
 
 echo "Checking commits for Signed-off-by label..."
 echo "Expected format: $SOB_FORMAT"
@@ -25,7 +33,7 @@ for SHA in $COMMITS; do
     if ! echo "$MESSAGE" | grep -q "^Signed-off-by: "; then
 	echo "Signed-off-by trailer missing on commit ${SHA:0:8}"
 	sob_fail=1
-    elif ! echo "$MESSAGE" | grep -iEq "$SOB_REGEX"; then
+    elif ! echo "$MESSAGE" | grep -Eq "$SOB_REGEX"; then
 	echo "Wrong Signed-off-by format on commit ${SHA:0:8}"
 	sob_fail=1
     else
