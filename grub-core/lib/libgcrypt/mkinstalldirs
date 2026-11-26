@@ -30,7 +30,7 @@ while test $# -gt 0 ; do
   case $1 in
     -h | --help | --h*)         # -h for help
       echo "$usage"
-      exit $?
+      exit 0
       ;;
     -m)                         # -m PERM arg
       shift
@@ -40,7 +40,7 @@ while test $# -gt 0 ; do
       ;;
     --version)
       echo "$0 $scriptversion"
-      exit $?
+      exit 0
       ;;
     --)                         # stop option processing
       shift
@@ -90,6 +90,7 @@ case $dirmode in
     fi
     ;;
   *)
+    # shellcheck disable=SC2174
     if mkdir -m "$dirmode" -p --version . >/dev/null 2>&1 &&
        test ! -d ./--version; then
       echo "mkdir -m $dirmode -p -- $*"
@@ -98,7 +99,7 @@ case $dirmode in
       # Clean up after NextStep and OpenStep mkdir.
       for d in ./-m ./-p ./--version "./$dirmode";
       do
-        test -d $d && rmdir $d
+        test -d "$d" && rmdir "$d"
       done
     fi
     ;;
@@ -112,13 +113,13 @@ do
   esac
   oIFS=$IFS
   IFS=/
-  set fnord $file
+  fnord="$file"
   shift
   IFS=$oIFS
 
   for d
   do
-    test "x$d" = x && continue
+    test "$d" = "" && continue
 
     pathcomp=$pathcomp$d
     case $pathcomp in
@@ -149,7 +150,7 @@ do
   done
 done
 
-exit $errstatus
+exit "$errstatus"
 
 # Local Variables:
 # mode: shell-script

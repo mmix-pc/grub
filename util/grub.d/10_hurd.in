@@ -24,15 +24,23 @@ datarootdir="@datarootdir@"
 export TEXTDOMAIN=@PACKAGE@
 export TEXTDOMAINDIR="@localedir@"
 
+if [ "$pkgdatadir" = "" ]; then
+	pkgdatadir=.
+fi
 . "$pkgdatadir/grub-mkconfig_lib"
+
+# these come from grub_mkconfig.in but shellcheck does not know
+if [ "$grub_tab" = "" ]; then
+  grub_tab="	"
+fi
 
 CLASS="--class gnu --class os"
 
-if [ "x${GRUB_DISTRIBUTOR}" = "x" ] ; then
+if [ "${GRUB_DISTRIBUTOR}" = "" ] ; then
   OS=GNU
 else
   OS="${GRUB_DISTRIBUTOR} GNU/Hurd"
-  CLASS="--class $(echo ${GRUB_DISTRIBUTOR} | tr 'A-Z' 'a-z' | cut -d' ' -f1|LC_ALL=C sed 's,[^[:alnum:]_],_,g') ${CLASS}"
+  CLASS="--class $(echo "${GRUB_DISTRIBUTOR}" | tr '[:upper:]' '[:lower:]' | cut -d' ' -f1|LC_ALL=C sed 's,[^[:alnum:]_],_,g') ${CLASS}"
 fi
 
 at_least_one=false
@@ -41,10 +49,10 @@ all_of_them=true
 # FIXME: add l4 here?
 kernel=
 for i in /boot/gnumach* ; do
-  if test -e $i ; then
-    basename=`basename $i`
-    dirname=`dirname $i`
-    rel_dirname=`make_system_path_relative_to_its_root $dirname`
+  if test -e "$i" ; then
+    basename=`basename "$i"`
+    dirname=`dirname "$i"`
+    rel_dirname=`make_system_path_relative_to_its_root "$dirname"`
     gettext_printf "Found GNU Mach: %s" "$i" >&2
     echo >&2
     kernels="${kernels} ${rel_dirname}/${basename}"
@@ -110,27 +118,31 @@ hurd_entry () {
   kernel="$1"
   type="$2"
   kernel_base="`basename "${kernel}"`"
+  if [ -z "$boot_device_id" ]; then
+      boot_device_id="$(grub_get_device_id "${GRUB_DEVICE}")"
+  fi
 
-  if [ x$type != xsimple ] ; then
-      if [ x$type = xrecovery ] ; then
+  if [ "$type" != simple ] ; then
+      if [ "$type" = recovery ] ; then
 	  title="$(gettext_printf "%s, with Hurd %s (recovery mode)" "${OS}" "${kernel_base}")"
 	  oldtitle="$OS using $kernel_base (recovery mode)"
-	  allowed_user_list="$(grub_get_auth_user_list $GRUB_RECOVERY_ACCESS_LEVEL)"
+	  allowed_user_list="$(grub_get_auth_user_list "$GRUB_RECOVERY_ACCESS_LEVEL")"
       else
 	  title="$(gettext_printf "%s, with Hurd %s" "${OS}" "${kernel_base}")"
 	  oldtitle="$OS using $kernel_base"
-	  allowed_user_list="$(grub_get_auth_user_list $GRUB_ADVANCED_ACCESS_LEVEL)"
+	  allowed_user_list="$(grub_get_auth_user_list "$GRUB_ADVANCED_ACCESS_LEVEL")"
       fi
-      if [ x"$oldtitle" = x"$GRUB_ACTUAL_DEFAULT" ]; then
+      replacement_title="$(echo "Advanced options for ${OS}" | sed 's,>,>>,g')>$(echo "$title" | sed 's,>,>>,g')"
+      if [ "$oldtitle" = "$GRUB_ACTUAL_DEFAULT" ]; then
 	  quoted="$(echo "$GRUB_ACTUAL_DEFAULT" | grub_quote)"
-	  title_correction_code="${title_correction_code}if [ \"x\$default\" = '$quoted' ]; then default='$(echo "$replacement_title" | grub_quote)'; fi;"
+	  title_correction_code="${title_correction_code}if [ \"\$default\" = '$quoted' ]; then default='$(echo "$replacement_title" | grub_quote)'; fi;"
 	  grub_warn "$(gettext_printf "Please don't use old title \`%s' for GRUB_DEFAULT, use \`%s' (for versions before 2.00) or \`%s' (for 2.00 or later)" "$GRUB_ACTUAL_DEFAULT" "$replacement_title" "gnuhurd-advanced-$boot_device_id>'gnuhurd-$kernel-$type-$(grub_get_device_id "${GRUB_DEVICE_BOOT}")'")"
       fi
       sed "s/^/$submenu_indentation/" << EOF
 menuentry '$(echo "$title" | grub_quote)' ${CLASS} \$menuentry_id_option 'gnuhurd-$kernel-$type-$(grub_get_device_id "${GRUB_DEVICE_BOOT}")' ${allowed_user_list}{
 EOF
   else
-      allowed_user_list="$(grub_get_auth_user_list $GRUB_SIMPLE_ACCESS_LEVEL)"
+      allowed_user_list="$(grub_get_auth_user_list "$GRUB_SIMPLE_ACCESS_LEVEL")"
       sed "s/^/$submenu_indentation/" << EOF
 menuentry '$(echo "$OS" | grub_quote)' ${CLASS} \$menuentry_id_option 'gnuhurd-simple-$(grub_get_device_id "${GRUB_DEVICE_BOOT}")' ${allowed_user_list}{
 EOF
@@ -139,7 +151,7 @@ EOF
   prepare_grub_to_access_device "${GRUB_DEVICE_BOOT}" | grub_add_tab|sed "s/^/$submenu_indentation/"
   message="$(gettext_printf "Loading GNU Mach ...")"
 
-  if [ x$type = xrecovery ] ; then
+  if [ "$type" = recovery ] ; then
       opts="-s"
   else
       opts=
@@ -151,12 +163,12 @@ EOF
 	multiboot	${kernel} root=$device $opts ${GRUB_CMDLINE_GNUMACH}
 EOF
 
-  if [ x$type != xrecovery ] ; then
+  if [ "$type" != recovery ] ; then
       save_default_entry | grub_add_tab| sed "s/^/$submenu_indentation/"
   fi
   prepare_grub_to_access_device "${GRUB_DEVICE}" | grub_add_tab| sed "s/^/$submenu_indentation/"
   message="$(gettext_printf "Loading the Hurd ...")"
-  if [ x$type = xrecovery ] ; then
+  if [ "$type" = recovery ] ; then
       opts=
   else
       opts="--readonly"
@@ -170,6 +182,7 @@ EOF
 EOF
 
   if [ "$pci_arbiter" = true ] ; then
+    # shellcheck disable=SC2016
     if [ "$acpi" = true ] ; then
       next_task='${acpi-task}'
     elif [ "$rumpdisk" = true ] ; then
@@ -188,6 +201,7 @@ EOF
   fi
 
   if [ "$acpi" = true ] ; then
+    # shellcheck disable=SC2016
     if [ "$rumpdisk" = true ] ; then
       next_task='${disk-task}'
     else
@@ -237,10 +251,10 @@ submenu_indentation=""
 # other files to order the '.old' files after their non-old counterpart
 # in reverse-sorted order.
 
-reverse_sorted_kernels=$(echo ${kernels} | tr ' ' '\n' | sed -e 's/\.old$/ 1/; / 1$/! s/$/ 2/' | version_sort -r | sed -e 's/ 1$/.old/; s/ 2$//')
+reverse_sorted_kernels=$(echo "${kernels}" | tr ' ' '\n' | sed -e 's/\.old$/ 1/; / 1$/! s/$/ 2/' | version_sort -r | sed -e 's/ 1$/.old/; s/ 2$//')
 
-if [ "x$GRUB_TOP_LEVEL" != x ]; then
-  reverse_sorted_kernels=$(grub_move_to_front "$GRUB_TOP_LEVEL" ${reverse_sorted_kernels})
+if [ "$GRUB_TOP_LEVEL" != "" ]; then
+  reverse_sorted_kernels=$(grub_move_to_front "$GRUB_TOP_LEVEL" "${reverse_sorted_kernels}")
 fi
 
 is_top_level=true
@@ -250,11 +264,11 @@ for kernel in ${reverse_sorted_kernels}; do
   # mentioned in the documentation that has to be set to 'y' instead of 'true' to
   # enable it. This caused a lot of confusion to users that set the option to 'y',
   # 'yes' or 'true'. This was fixed but all of these values must be supported now.
-  if [ "x${GRUB_DISABLE_SUBMENU}" = xyes ] || [ "x${GRUB_DISABLE_SUBMENU}" = xy ]; then
+  if [ "${GRUB_DISABLE_SUBMENU}" = yes ] || [ "${GRUB_DISABLE_SUBMENU}" = y ]; then
       GRUB_DISABLE_SUBMENU="true"
   fi
 
-  if [ "x$is_top_level" = xtrue ] && [ "x${GRUB_DISABLE_SUBMENU}" != xtrue ]; then
+  if [ "$is_top_level" = true ] && [ "${GRUB_DISABLE_SUBMENU}" != true ]; then
       hurd_entry "$kernel" simple
       submenu_indentation="$grub_tab"
     
@@ -269,7 +283,7 @@ done
 
 # If at least one kernel was found, then we need to
 # add a closing '}' for the submenu command.
-if [ x"$is_top_level" != xtrue ]; then
+if [ "$is_top_level" != true ]; then
   echo '}'
 fi
 

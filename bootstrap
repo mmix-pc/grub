@@ -183,7 +183,7 @@ gnulib_name=lib$package
 
 build_aux=build-aux
 source_base=lib
-m4_base=m4
+m4_base="m4"
 doc_base=doc
 tests_base=tests
 gnulib_extra_files="
@@ -551,6 +551,7 @@ prepare_GNULIB_SRCDIR ()
         trap cleanup_gnulib HUP INT PIPE TERM
         gnulib_url=${GNULIB_URL:-$default_gnulib_url}
         if test -n "$GNULIB_REFDIR" && test -d "$GNULIB_REFDIR"/.git; then
+          # shellcheck disable=SC2015
           # Use GNULIB_REFDIR as a reference.
           git clone "$GNULIB_REFDIR" "$gnulib_path" \
           && git -C "$gnulib_path" remote set-url origin "$gnulib_url" \
@@ -1068,6 +1069,7 @@ symlink_to_dir()
       done
     fi
 
+    # shellcheck disable=SC2015
     if $copy; then
       {
         test ! -h "$dst" || {
@@ -1600,6 +1602,7 @@ export GNULIB_SRCDIR
 export GNULIB_REFDIR
 
 if $pull && { $use_git || test -z "$SKIP_PO"; }; then
+  # shellcheck disable=SC2046 # shellcheck is confused?
   autopull \
       `if $bootstrap_sync; then
          echo ' --bootstrap-sync'
@@ -1613,6 +1616,7 @@ if $pull && { $use_git || test -z "$SKIP_PO"; }; then
 fi
 
 if $gen; then
+  # shellcheck disable=SC2046 # shellcheck is confused?
   autogen \
       `if $copy; then echo ' --copy'; fi` \
       `if test -z "$checkout_only_file"; then echo ' --force'; fi` \
