@@ -50,7 +50,8 @@ enum
     OPTION_KEYFILE_SIZE,
     OPTION_HEADER,
     OPTION_PROTECTOR,
-    OPTION_HWACCEL
+    OPTION_HWACCEL,
+    OPTION_SECRET
   };
 
 static const struct grub_arg_option options[] =
@@ -67,6 +68,7 @@ static const struct grub_arg_option options[] =
     {"protector", 'P', GRUB_ARG_OPTION_REPEATABLE,
      N_("Unlock volume(s) using key protector(s)."), 0, ARG_TYPE_STRING},
     {"hw-accel", 'A', 0, N_("Enable hardware acceleration."), 0, 0},
+    {"secret", 's', 0, N_("Get secret passphrase from named module and optional identifier"), 0, ARG_TYPE_STRING},
     {0, 0, 0, 0, 0, 0}
   };
 
@@ -86,6 +88,9 @@ static inline int GF_PER_SECTOR (const struct grub_cryptodisk *dev)
 
 static grub_cryptodisk_t cryptodisk_list = NULL;
 static grub_uint8_t last_cryptodisk_id = 0;
+
+/* variable to hold the list of secret providers */
+static struct grub_secret_entry *secret_providers;
 
 static void
 gf_mul_x (grub_uint8_t *g)
@@ -1319,6 +1324,18 @@ grub_cryptodisk_scan_device_real (const char *name,
   return dev;
 }
 
+void
+grub_cryptodisk_add_secret_provider (struct grub_secret_entry *e)
+{
+  grub_list_push(GRUB_AS_LIST_P (&secret_providers), GRUB_AS_LIST (e));
+}
+
+void
+grub_cryptodisk_remove_secret_provider  (struct grub_secret_entry *e)
+{
+  grub_list_remove (GRUB_AS_LIST (e));
+}
+
 #ifdef GRUB_UTIL
 #include <grub/util/misc.h>
 grub_err_t
@@ -1434,6 +1451,7 @@ __grub_cmd_cryptomount (grub_extcmd_context_t ctxt, int argc, char **args)
 {
   struct grub_arg_list *state = ctxt->state;
   struct grub_cryptomount_args cargs = {0};
+  struct grub_secret_entry *se = NULL;
 
   /*
    * A UUID lookup needs the UUID in args[0], so -u always requires a
@@ -1547,6 +1565,24 @@ __grub_cmd_cryptomount (grub_extcmd_context_t ctxt, int argc, char **args)
       if (cargs.hdr_file == NULL)
 	return grub_errno;
     }
+  if (state[OPTION_SECRET].set) /* secret provided by a module (e.g. EFI) */
+    {
+      grub_err_t rc;
+
+#ifndef GRUB_UTIL
+      grub_dl_load (state[OPTION_SECRET].arg);
+#endif
+      se = grub_named_list_find (GRUB_AS_NAMED_LIST (secret_providers),
+                                 state[OPTION_SECRET].arg);
+      if (se == NULL)
+        return grub_error (GRUB_ERR_INVALID_COMMAND, "No secret provider is found");
+
+      rc = se->get (NULL, (char **)&cargs.key_data);
+      if (rc)
+        return rc;
+
+      cargs.key_len = grub_strlen ((char *) cargs.key_data);
+    }
 
   if (state[OPTION_PROTECTOR].set) /* key protector(s) */
     {
@@ -1568,6 +1604,8 @@ __grub_cmd_cryptomount (grub_extcmd_context_t ctxt, int argc, char **args)
 	  grub_cryptodisk_clear_key_cache (&cargs);
 	  grub_dprintf ("cryptodisk",
 			"already mounted as crypto%lu\n", dev->id);
+          if (se)
+            se->put(NULL, 1, (char **)&cargs.key_data);
 	  return GRUB_ERR_NONE;
 	}
 
@@ -1575,6 +1613,9 @@ __grub_cmd_cryptomount (grub_extcmd_context_t ctxt, int argc, char **args)
       cargs.search_uuid = args[0];
       found_uuid = grub_device_iterate (&grub_cryptodisk_scan_device, &cargs);
       grub_cryptodisk_clear_key_cache (&cargs);
+
+      if (se)
+        se->put(NULL, found_uuid, (char **)&cargs.key_data);
 
       if (found_uuid)
 	return GRUB_ERR_NONE;
@@ -1595,6 +1636,8 @@ __grub_cmd_cryptomount (grub_extcmd_context_t ctxt, int argc, char **args)
       cargs.check_boot = state[OPTION_BOOT].set;
       grub_device_iterate (&grub_cryptodisk_scan_device, &cargs);
       grub_cryptodisk_clear_key_cache (&cargs);
+      if (se)
+        se->put(NULL, 1, (char **)&cargs.key_data);
       return GRUB_ERR_NONE;
     }
   else
@@ -1621,6 +1664,9 @@ __grub_cmd_cryptomount (grub_extcmd_context_t ctxt, int argc, char **args)
 	  grub_cryptodisk_clear_key_cache (&cargs);
 	  if (disklast)
 	    *disklast = ')';
+
+          if (se)
+            se->put(NULL, 0, (char **)&cargs.key_data);
 	  return grub_errno;
 	}
 
@@ -1632,6 +1678,8 @@ __grub_cmd_cryptomount (grub_extcmd_context_t ctxt, int argc, char **args)
 	  grub_cryptodisk_clear_key_cache (&cargs);
 	  if (disklast)
 	    *disklast = ')';
+          if (se)
+            se->put(NULL, 1, (char **)&cargs.key_data);
 	  return GRUB_ERR_NONE;
 	}
 
@@ -1641,6 +1689,9 @@ __grub_cmd_cryptomount (grub_extcmd_context_t ctxt, int argc, char **args)
       grub_disk_close (disk);
       if (disklast)
 	*disklast = ')';
+
+      if (se)
+        se->put(NULL, dev != NULL, (char **)&cargs.key_data);
 
       return (dev == NULL) ? grub_errno : GRUB_ERR_NONE;
     }
@@ -1931,7 +1982,8 @@ GRUB_MOD_INIT (cryptodisk)
   grub_disk_dev_register (&grub_cryptodisk_dev);
   cmd = grub_register_extcmd ("cryptomount", grub_cmd_cryptomount, 0,
 			      N_("[ [-p password] | [-k keyfile"
-				 " [-O keyoffset] [-S keysize] ] ] [-H file]"
+				 " [-O keyoffset] [-S keysize] ] | [-s MOD] ]"
+				 " [-H file]"
 				 " [-P protector [-P protector ...]] | [-A]"
 				 " <SOURCE|-u UUID|-a|-b>"),
 			      N_("Mount a crypto device."), options);
