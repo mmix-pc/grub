@@ -286,8 +286,9 @@ static grub_err_t
 grub_cmd_multiboot (grub_command_t cmd __attribute__ ((unused)),
 		    int argc, char *argv[])
 {
-  grub_file_t file = 0;
+  grub_file_t file;
   grub_err_t err;
+  struct grub_error_saved saved_err;
 
   grub_loader_unset ();
 
@@ -328,13 +329,16 @@ grub_cmd_multiboot (grub_command_t cmd __attribute__ ((unused)),
   grub_dl_ref (my_mod);
 
   /* Skip filename.  */
-  GRUB_MULTIBOOT (init_mbi) (argc - 1, argv + 1);
-
-  grub_relocator_unload (GRUB_MULTIBOOT (relocator));
-  GRUB_MULTIBOOT (relocator) = grub_relocator_new ();
-
-  if (!GRUB_MULTIBOOT (relocator))
+  err = GRUB_MULTIBOOT (init_mbi) (argc - 1, argv + 1);
+  if (err)
     goto fail;
+
+  GRUB_MULTIBOOT (relocator) = grub_relocator_new ();
+  if (!GRUB_MULTIBOOT (relocator))
+    {
+      err = grub_errno;
+      goto fail;
+    }
 
   err = GRUB_MULTIBOOT (load) (file, argv[0]);
   if (err)
@@ -342,20 +346,22 @@ grub_cmd_multiboot (grub_command_t cmd __attribute__ ((unused)),
 
   GRUB_MULTIBOOT (set_bootdev) ();
 
+  err = grub_file_close (file);
+  file = NULL;
+  if (err)
+    goto fail;
+
   grub_loader_set (grub_multiboot_boot, grub_multiboot_unload, 0);
+  return GRUB_ERR_NONE;
 
  fail:
+  grub_error_save (&saved_err);
   if (file)
     grub_file_close (file);
+  grub_multiboot_unload ();
+  grub_error_load (&saved_err);
 
-  if (grub_errno != GRUB_ERR_NONE)
-    {
-      grub_relocator_unload (GRUB_MULTIBOOT (relocator));
-      GRUB_MULTIBOOT (relocator) = NULL;
-      grub_dl_unref (my_mod);
-    }
-
-  return grub_errno;
+  return err;
 }
 
 static grub_err_t
