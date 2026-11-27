@@ -322,7 +322,7 @@ xen_unload (void)
   return GRUB_ERR_NONE;
 }
 
-static void
+static grub_err_t
 xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
 		      int argc, char *argv[])
 {
@@ -335,7 +335,7 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
     {
       grub_error (GRUB_ERR_OUT_OF_RANGE,
 		  N_("Xen image size causes overflow"));
-      return;
+      return grub_errno;
     }
 
   /* Ensure alloc_size won't overflow in GRUB_EFI_BYTES_TO_PAGES ((bytes)+0xfff) */
@@ -343,17 +343,14 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
     {
       grub_error (GRUB_ERR_OUT_OF_RANGE,
 		  N_("Xen image size too large for page calculation"));
-      return;
+      return grub_errno;
     }
 
   binary->start
     = (grub_addr_t) grub_efi_allocate_any_pages (GRUB_EFI_BYTES_TO_PAGES
 						 (alloc_size));
   if (!binary->start)
-    {
-      grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
-      return;
-    }
+    return grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
 
   grub_dprintf ("xen_loader", "Xen_boot numpages: 0x%zx\n",
 	        GRUB_EFI_BYTES_TO_PAGES (alloc_size));
@@ -361,23 +358,22 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
   if (grub_file_read (file, (void *) xen_boot_address_align (binary->start,
 							     binary->align),
 		      binary->size) != (grub_ssize_t) binary->size)
-    {
-      grub_error (GRUB_ERR_BAD_OS, N_("premature end of file %s"), argv[0]);
-      return;
-    }
+    return grub_error (GRUB_ERR_BAD_OS, N_("premature end of file %s"),
+		       argv[0]);
 
   if (argc > 1)
     {
+      grub_err_t err;
+
       binary->cmdline_size = grub_loader_cmdline_size (argc - 1, argv + 1);
       binary->cmdline = grub_zalloc (binary->cmdline_size);
       if (!binary->cmdline)
-	{
-	  grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
-	  return;
-	}
-      grub_create_loader_cmdline (argc - 1, argv + 1, binary->cmdline,
-				  binary->cmdline_size,
-				  GRUB_VERIFY_KERNEL_CMDLINE);
+	return grub_errno;
+      err = grub_create_loader_cmdline (argc - 1, argv + 1, binary->cmdline,
+					binary->cmdline_size,
+					GRUB_VERIFY_KERNEL_CMDLINE);
+      if (err != GRUB_ERR_NONE)
+	return err;
       grub_dprintf ("xen_loader",
 		    "Xen_boot cmdline @ %p %s, size: %d\n",
 		    binary->cmdline, binary->cmdline, binary->cmdline_size);
@@ -388,8 +384,7 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
       binary->cmdline = NULL;
     }
 
-  grub_errno = GRUB_ERR_NONE;
-  return;
+  return GRUB_ERR_NONE;
 }
 
 static grub_err_t
@@ -431,7 +426,7 @@ grub_cmd_xen_module (grub_command_t cmd __attribute__((unused)),
   if (!file)
     goto fail;
 
-  xen_boot_binary_load (module, file, argc, argv);
+  grub_errno = xen_boot_binary_load (module, file, argc, argv);
   if (grub_errno != GRUB_ERR_NONE)
     goto fail;
 
@@ -484,7 +479,7 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
     goto fail;
 
   binary->align = lh.pe_image_header.optional_header.section_alignment;
-  xen_boot_binary_load (binary, file, argc, argv);
+  grub_errno = xen_boot_binary_load (binary, file, argc, argv);
   if (grub_errno != GRUB_ERR_NONE)
     goto fail;
 
