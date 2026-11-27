@@ -671,7 +671,10 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
        * Fall back to the x86-specific loader for kernels without an EFI stub
        * supporting the LoadFile2 initrd loading protocol.
        */
-      grub_file_close (file);
+      grub_errno = GRUB_ERR_NONE;
+      err = grub_file_close (file);
+      if (err != GRUB_ERR_NONE)
+	return err;
       return grub_cmd_linux_x86_legacy (cmd, argc, argv);
     }
 #else
