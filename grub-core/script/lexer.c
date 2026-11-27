@@ -344,7 +344,7 @@ grub_script_yylex (union YYSTYPE *value,
   do
     {
       /* Empty lexerstate->text.  */
-      lexerstate->used = 1;
+      lexerstate->length = 0;
       lexerstate->text[0] = '\0';
 
       token = yylex (value, lexerstate->yyscanner);

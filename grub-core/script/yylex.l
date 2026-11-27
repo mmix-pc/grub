@@ -23,6 +23,7 @@
 #include <grub/mm.h>
 #include <grub/script_sh.h>
 #include <grub/i18n.h>
+#include <grub/safemath.h>
 #include "grub_script.tab.h"
 
 #pragma GCC diagnostic ignored "-Wunused-parameter"
@@ -44,9 +45,10 @@
     grub_fatal (_("fatal error: %s\n"), _(msg));\
   } while (0)
 
-#define COPY(str, hint)                         \
+#define COPY(str, len)                          \
   do {                                          \
-    copy_string (yyextra, str, hint);           \
+    if (!append_string (yyextra, str, len))      \
+      return GRUB_PARSER_TOKEN_BAD;              \
   } while (0)
 
 
@@ -70,9 +72,9 @@
 static int grub_lexer_unput (const char *input, yyscan_t yyscanner);
 static void grub_lexer_resplit (const char *input, int length, yyscan_t yyscanner);
 
-static void  copy_string (struct grub_parser_param *, const char *,
-                          unsigned hint);
-static int copy_byte (struct grub_parser_param *, unsigned long);
+static bool append_string (struct grub_parser_param *, const char *,
+                           grub_size_t);
+static bool append_byte (struct grub_parser_param *, unsigned long);
 
 %}
 
@@ -269,7 +271,6 @@ POS_MULTILINE   {WORD}?\\\n
   \{{SPECIAL}\} |
   \{{DIGITS}\}  |
   \{{NAME}\}    {
-                  yytext[yyleng - 1] = '\0';
                   COPY (yytext + 1, yyleng - 2);
                   yy_pop_state (yyscanner);
                   if (YY_START == SPLIT)
@@ -303,11 +304,11 @@ POS_MULTILINE   {WORD}?\\\n
   \\t           { COPY ("\t", 1); }
   \\v           { COPY ("\v", 1); }
   \\[0-7]{1,3}   {
-                  if (copy_byte (yyextra, grub_strtoul (yytext + 1, 0, 8)))
+                  if (!append_byte (yyextra, grub_strtoul (yytext + 1, 0, 8)))
                     return GRUB_PARSER_TOKEN_BAD;
                 }
   \\x[0-9a-fA-F]{1,2} {
-                  if (copy_byte (yyextra, grub_strtoul (yytext + 2, 0, 16)))
+                  if (!append_byte (yyextra, grub_strtoul (yytext + 2, 0, 16)))
                     return GRUB_PARSER_TOKEN_BAD;
                 }
   \\c\\\\       |
@@ -316,7 +317,7 @@ POS_MULTILINE   {WORD}?\\\n
                   int byte = (c == '?' ? 0x7f :
                               (c >= '@' && c <= '_' ? c - '@' : 0));
 
-                  if (copy_byte (yyextra, byte))
+                  if (!append_byte (yyextra, byte))
                     return GRUB_PARSER_TOKEN_BAD;
                 }
   \\            |
@@ -379,45 +380,54 @@ yywrap (yyscan_t yyscanner)
   return 0;
 }
 
-static void copy_string (struct grub_parser_param *parser, const char *str, unsigned hint)
+static bool
+append_string (struct grub_parser_param *parser, const char *str,
+	       grub_size_t len)
 {
-  grub_size_t size;
-  char *ptr;
-  unsigned len;
+  struct grub_lexer_param *lexer = parser->lexerstate;
+  grub_size_t end, required;
 
-  len = hint ? hint : grub_strlen (str);
-  if (parser->lexerstate->used + len >= parser->lexerstate->size)
+  if (grub_add (lexer->length, len, &end) || grub_add (end, 1, &required))
     {
-      size = len * 2;
-      if (size < parser->lexerstate->size * 2)
-        size = parser->lexerstate->size * 2;
-      ptr = grub_realloc (parser->lexerstate->text, size);
-      if (!ptr)
-        {
-          grub_script_yyerror (parser, 0);
-          return;
-        }
-
-      parser->lexerstate->text = ptr;
-      parser->lexerstate->size = size;
+      grub_script_yyerror (parser, N_("overflow is detected"));
+      return false;
     }
-  grub_strcpy (parser->lexerstate->text + parser->lexerstate->used - 1, str);
-  parser->lexerstate->used += len;
+
+  if (required > lexer->size)
+    {
+      grub_size_t size;
+      char *text;
+
+      if (grub_mul (lexer->size, 2, &size) || size < required)
+	size = required;
+      text = grub_realloc (lexer->text, size);
+      if (text == NULL)
+	{
+	  grub_script_yyerror (parser, 0);
+	  return false;
+	}
+      lexer->text = text;
+      lexer->size = size;
+    }
+
+  grub_memcpy (lexer->text + lexer->length, str, len);
+  lexer->text[end] = '\0';
+  lexer->length = end;
+  return true;
 }
 
-static int
-copy_byte (struct grub_parser_param *parser, unsigned long byte)
+static bool
+append_byte (struct grub_parser_param *parser, unsigned long byte)
 {
-  unsigned char str[2] = { byte, 0 };
+  unsigned char c = byte;
 
   if (byte == 0 || byte > 0xff)
     {
       grub_script_yyerror (parser, N_("invalid byte escape"));
-      return 1;
+      return false;
     }
 
-  copy_string (parser, (const char *) str, 1);
-  return 0;
+  return append_string (parser, (const char *) &c, 1);
 }
 
 static void

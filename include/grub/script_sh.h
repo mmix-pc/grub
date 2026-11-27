@@ -195,8 +195,8 @@ struct grub_lexer_param
 
   /* Part of a multi-part token.  */
   char *text;
-  unsigned used;
-  unsigned size;
+  grub_size_t length;
+  grub_size_t size;
 
   /* Type of text.  */
   grub_script_arg_type_t type;
