@@ -51,6 +51,8 @@ strtoull_test (void)
   strtoull_testcase ("9", 0, 9, 1, GRUB_ERR_NONE);
   strtoull_testcase ("0xaa", 0, 0xaa, 4, GRUB_ERR_NONE);
   strtoull_testcase ("0xff", 0, 0xff, 4, GRUB_ERR_NONE);
+  strtoull_testcase ("0Xff", 0, 0xff, 4, GRUB_ERR_NONE);
+  strtoull_testcase ("0XFF", 16, 0xff, 4, GRUB_ERR_NONE);
   strtoull_testcase ("0", 10, 0, 1, GRUB_ERR_NONE);
   strtoull_testcase ("8", 8, 0, 0, GRUB_ERR_BAD_NUMBER);
   strtoull_testcase ("38", 8, 3, 1, GRUB_ERR_NONE);

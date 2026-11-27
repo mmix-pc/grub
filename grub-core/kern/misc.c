@@ -601,7 +601,7 @@ grub_strtoull (const char * restrict str, const char ** const restrict end,
      the prefix `0' means 8.  */
   if (str[0] == '0')
     {
-      if (str[1] == 'x')
+      if (grub_tolower (str[1]) == 'x')
 	{
 	  if (base == 0 || base == 16)
 	    {
