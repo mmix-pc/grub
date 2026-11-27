@@ -36,13 +36,10 @@
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
-static int loaded;
-
 static void *kernel_addr;
 static grub_uint64_t kernel_size;
 
 static char *linux_args;
-static grub_uint32_t cmdline_size;
 
 static grub_addr_t initrd_start;
 static grub_addr_t initrd_end;
@@ -134,13 +131,9 @@ grub_arch_efi_linux_load_image_header (grub_file_t file,
    * Linux kernels built for any architecture are guaranteed to support the
    * LoadFile2 based initrd loading protocol if the image version is >= 1.
    */
-  if (lh->pe_image_header.optional_header.major_image_version >= 1)
-    initrd_use_loadfile2 = true;
-  else
-    initrd_use_loadfile2 = false;
-
   grub_dprintf ("linux", "LoadFile2 initrd loading %sabled\n",
-                initrd_use_loadfile2 ? "en" : "dis");
+		lh->pe_image_header.optional_header.major_image_version >= 1
+		? "en" : "dis");
 
   return GRUB_ERR_NONE;
 }
@@ -330,16 +323,15 @@ grub_linux_unload (void)
 {
   grub_efi_boot_services_t *b = grub_efi_system_table->boot_services;
 
-  grub_dl_unref (grub_linux_module);
-  loaded = 0;
   if (initrd_start)
     grub_efi_free_pages ((grub_efi_physical_address_t) initrd_start,
 			 GRUB_EFI_BYTES_TO_PAGES (initrd_end - initrd_start));
   initrd_start = initrd_end = 0;
   grub_free (linux_args);
-  if (kernel_addr)
-    grub_efi_free_pages ((grub_addr_t) kernel_addr,
-			 GRUB_EFI_BYTES_TO_PAGES (kernel_size));
+  linux_args = NULL;
+  grub_efi_free_pages ((grub_addr_t) kernel_addr,
+		       GRUB_EFI_BYTES_TO_PAGES (kernel_size));
+  kernel_addr = NULL;
 #if !defined(__i386__) && !defined(__x86_64__)
   grub_fdt_unload ();
 #endif
@@ -353,8 +345,9 @@ grub_linux_unload (void)
                                                  &initrd_lf2_device_path,
                                                  NULL);
       initrd_lf2_handle = NULL;
-      initrd_use_loadfile2 = false;
     }
+  initrd_use_loadfile2 = false;
+  grub_dl_unref (grub_linux_module);
   return GRUB_ERR_NONE;
 }
 
@@ -450,11 +443,11 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
     }
 
 #if defined(__i386__) || defined(__x86_64__)
-  if (!initrd_use_loadfile2)
+  if (kernel_addr == NULL)
     return grub_cmd_initrd_x86_legacy (cmd, argc, argv);
 #endif
 
-  if (!loaded)
+  if (kernel_addr == NULL)
     {
       grub_error (GRUB_ERR_BAD_ARGUMENT,
 		  N_("you need to load the kernel first"));
@@ -521,17 +514,20 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
 }
 
 static grub_err_t
-grub_build_default_cmdline (int argc, char *argv[])
+grub_build_default_cmdline (int argc, char *argv[], char **args)
 {
+  grub_uint32_t cmdline_size;
+
   cmdline_size = grub_loader_cmdline_size (argc, argv) + sizeof (LINUX_IMAGE);
-  linux_args = grub_malloc (cmdline_size);
-  if (linux_args == NULL)
-      return grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
+  *args = grub_malloc (cmdline_size);
+  if (*args == NULL)
+    return grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
 
-  grub_memcpy (linux_args, LINUX_IMAGE, sizeof (LINUX_IMAGE));
+  grub_memcpy (*args, LINUX_IMAGE, sizeof (LINUX_IMAGE));
 
-  return grub_create_loader_cmdline (argc, argv, linux_args + sizeof (LINUX_IMAGE) - 1,
-                                     cmdline_size, GRUB_VERIFY_KERNEL_CMDLINE);
+  return grub_create_loader_cmdline (argc, argv,
+				     *args + sizeof (LINUX_IMAGE) - 1,
+				     cmdline_size, GRUB_VERIFY_KERNEL_CMDLINE);
 }
 
 #if !defined(__i386__) && !defined(__x86_64__)
@@ -570,9 +566,10 @@ grub_get_fdt_bootargs (char **bootargs)
 }
 
 static grub_err_t
-grub_build_linux_cmdline (int argc, char *argv[])
+grub_build_linux_cmdline (int argc, char *argv[], char **args)
 {
   grub_size_t dt_len, img_len;
+  grub_uint32_t cmdline_size;
   char *dt_bootargs;
   grub_err_t err;
 
@@ -582,42 +579,43 @@ grub_build_linux_cmdline (int argc, char *argv[])
    * Explicit arguments provided to GRUB always prevail.
    */
   if (argc != 1)
-    return grub_build_default_cmdline (argc, argv);
+    return grub_build_default_cmdline (argc, argv, args);
 
   err = grub_get_fdt_bootargs (&dt_bootargs);
   if (err != GRUB_ERR_NONE)
     return err;
   if (dt_bootargs == NULL)
-    return grub_build_default_cmdline (argc, argv);
+    return grub_build_default_cmdline (argc, argv, args);
 
   dt_len = grub_strlen (dt_bootargs);
   img_len = grub_strlen (argv[0]);
 
   cmdline_size = sizeof (LINUX_IMAGE) + dt_len + 1 + img_len;
 
-  linux_args = grub_malloc (cmdline_size);
-  if (linux_args == NULL)
+  *args = grub_malloc (cmdline_size);
+  if (*args == NULL)
     {
       grub_free (dt_bootargs);
       return grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
     }
 
-  grub_memcpy (linux_args, LINUX_IMAGE, sizeof (LINUX_IMAGE));
-  grub_memcpy (linux_args + sizeof (LINUX_IMAGE) - 1, argv[0], img_len);
-  linux_args[sizeof (LINUX_IMAGE) - 1 + img_len] = ' ';
-  grub_memcpy (linux_args + sizeof (LINUX_IMAGE) + img_len, dt_bootargs, dt_len + 1);
+  grub_memcpy (*args, LINUX_IMAGE, sizeof (LINUX_IMAGE));
+  grub_memcpy (*args + sizeof (LINUX_IMAGE) - 1, argv[0], img_len);
+  (*args)[sizeof (LINUX_IMAGE) - 1 + img_len] = ' ';
+  grub_memcpy (*args + sizeof (LINUX_IMAGE) + img_len, dt_bootargs, dt_len + 1);
 
   grub_dprintf ("linux", "using firmware DT bootargs '%s'\n", dt_bootargs);
-  err = grub_verify_string(linux_args + sizeof (LINUX_IMAGE) - 1, GRUB_VERIFY_KERNEL_CMDLINE);
+  err = grub_verify_string (*args + sizeof (LINUX_IMAGE) - 1,
+			    GRUB_VERIFY_KERNEL_CMDLINE);
   grub_free (dt_bootargs);
 
   return err;
 }
 #else /* !defined(__i386__) && !defined(__x86_64__) */
 static grub_err_t
-grub_build_linux_cmdline (int argc, char *argv[])
+grub_build_linux_cmdline (int argc, char *argv[], char **args)
 {
-  return grub_build_default_cmdline (argc, argv);
+  return grub_build_default_cmdline (argc, argv, args);
 }
 #endif
 
@@ -625,9 +623,12 @@ static grub_err_t
 grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 		int argc, char *argv[])
 {
-  grub_file_t file = 0;
+  grub_file_t file;
   struct linux_arch_kernel_header lh;
   grub_err_t err;
+  grub_uint64_t size;
+  void *addr = NULL;
+  char *args = NULL;
 
   if (grub_is_using_legacy_shim_lock_protocol () == true)
     {
@@ -640,92 +641,76 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 #endif
     }
 
-  grub_dl_ref (grub_linux_module);
-
   if (argc == 0)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
-      goto fail;
-    }
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_LINUX_KERNEL);
-  if (!file)
-    goto fail;
+  if (file == NULL)
+    return grub_errno;
 
-  grub_loader_unset();
+  grub_loader_unset ();
 
-  kernel_size = grub_file_size (file);
-
-  if (grub_arch_efi_linux_load_image_header (file, &lh) != GRUB_ERR_NONE)
-#if !defined(__i386__) && !defined(__x86_64__)
-    goto fail;
-#else
-    goto fallback;
-
-  if (!initrd_use_loadfile2)
+  size = grub_file_size (file);
+  err = grub_arch_efi_linux_load_image_header (file, &lh);
+#if defined(__i386__) || defined(__x86_64__)
+  if (err != GRUB_ERR_NONE
+      || lh.pe_image_header.optional_header.major_image_version < 1)
     {
       /*
-       * This is a EFI stub image but it is too old to implement the LoadFile2
-       * based initrd loading scheme, and Linux/x86 does not support the DT
-       * based method either. So fall back to the x86-specific loader that
-       * enters Linux in EFI mode but without going through its EFI stub.
+       * Fall back to the x86-specific loader for kernels without an EFI stub
+       * supporting the LoadFile2 initrd loading protocol.
        */
-fallback:
       grub_file_close (file);
-      grub_dl_unref (grub_linux_module);
       return grub_cmd_linux_x86_legacy (cmd, argc, argv);
     }
+#else
+  if (err != GRUB_ERR_NONE)
+    goto out;
 #endif
 
-  grub_dprintf ("linux", "kernel file size: %lld\n", (long long) kernel_size);
-  kernel_addr = grub_efi_allocate_any_pages (GRUB_EFI_BYTES_TO_PAGES (kernel_size));
+  grub_dprintf ("linux", "kernel file size: %lld\n", (long long) size);
+  addr = grub_efi_allocate_any_pages (GRUB_EFI_BYTES_TO_PAGES (size));
   grub_dprintf ("linux", "kernel numpages: %lld\n",
-		(long long) GRUB_EFI_BYTES_TO_PAGES (kernel_size));
-  if (!kernel_addr)
+		(long long) GRUB_EFI_BYTES_TO_PAGES (size));
+  if (addr == NULL)
     {
-      grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
-      goto fail;
+      err = grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
+      goto out;
     }
 
   grub_file_seek (file, 0);
-  if (grub_file_read (file, kernel_addr, kernel_size)
-      < (grub_int64_t) kernel_size)
+  if (grub_file_read (file, addr, size) < (grub_int64_t) size)
     {
       if (!grub_errno)
 	grub_error (GRUB_ERR_BAD_OS, N_("premature end of file %s"), argv[0]);
-      goto fail;
+      err = grub_errno;
+      goto out;
     }
 
-  grub_dprintf ("linux", "kernel @ %p\n", kernel_addr);
+  grub_dprintf ("linux", "kernel @ %p\n", addr);
 
-  err = grub_build_linux_cmdline (argc, argv);
-  if (err)
-    goto fail;
+  err = grub_build_linux_cmdline (argc, argv, &args);
 
-  if (grub_errno == GRUB_ERR_NONE)
+ out:
+  if (grub_file_close (file) != GRUB_ERR_NONE && err == GRUB_ERR_NONE)
+    err = grub_errno;
+
+  if (err != GRUB_ERR_NONE)
     {
-      grub_loader_set (grub_linux_boot, grub_linux_unload, 0);
-      loaded = 1;
+      grub_free (args);
+      if (addr != NULL)
+	grub_efi_free_pages ((grub_addr_t) addr, GRUB_EFI_BYTES_TO_PAGES (size));
+      return err;
     }
 
-fail:
-  if (file)
-    grub_file_close (file);
+  kernel_addr = addr;
+  kernel_size = size;
+  linux_args = args;
+  initrd_use_loadfile2 = lh.pe_image_header.optional_header.major_image_version >= 1;
 
-  if (grub_errno != GRUB_ERR_NONE)
-    {
-      grub_dl_unref (grub_linux_module);
-      loaded = 0;
-    }
-
-  if (linux_args && !loaded)
-    grub_free (linux_args);
-
-  if (kernel_addr && !loaded)
-    grub_efi_free_pages ((grub_addr_t) kernel_addr,
-			 GRUB_EFI_BYTES_TO_PAGES (kernel_size));
-
-  return grub_errno;
+  grub_dl_ref (grub_linux_module);
+  grub_loader_set (grub_linux_boot, grub_linux_unload, 0);
+  return GRUB_ERR_NONE;
 }
 
 
