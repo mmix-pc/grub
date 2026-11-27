@@ -32,6 +32,7 @@
 #include <grub/i18n.h>
 #include <grub/charset.h>
 #include <grub/script_sh.h>
+#include <grub/safemath.h>
 
 /* Read a line from the file FILE.  */
 char *
@@ -40,53 +41,47 @@ grub_file_getline (grub_file_t file)
   char c;
   grub_size_t pos = 0;
   char *cmdline;
-  int have_newline = 0;
+  grub_ssize_t n;
   grub_size_t max_len = 64;
 
-  /* Initially locate some space.  */
   cmdline = grub_malloc (max_len);
-  if (! cmdline)
-    return 0;
+  if (!cmdline)
+    return NULL;
 
-  while (1)
+  while ((n = grub_file_read (file, &c, 1)) == 1)
     {
-      if (grub_file_read (file, &c, 1) != 1)
-	break;
-
-      /* Skip all carriage returns.  */
-      if (c == '\r')
-	continue;
-
-
-      if (pos + 1 >= max_len)
-	{
-	  char *old_cmdline = cmdline;
-	  max_len = max_len * 2;
-	  cmdline = grub_realloc (cmdline, max_len);
-	  if (! cmdline)
-	    {
-	      grub_free (old_cmdline);
-	      return 0;
-	    }
-	}
-
       if (c == '\n')
 	{
-	  have_newline = 1;
+	  if (pos > 0 && cmdline[pos - 1] == '\r')
+	    pos--;
 	  break;
+	}
+
+      if (pos + 1 == max_len)
+	{
+	  char *p;
+
+	  if (grub_mul (max_len, 2, &max_len))
+	    {
+	      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("line is too long"));
+	      goto fail;
+	    }
+	  p = grub_realloc (cmdline, max_len);
+	  if (!p)
+	    goto fail;
+	  cmdline = p;
 	}
 
       cmdline[pos++] = c;
     }
 
+  if (n < 0 || (n == 0 && pos == 0))
+    goto fail;
+
   cmdline[pos] = '\0';
-
-  /* If the buffer is empty, don't return anything at all.  */
-  if (pos == 0 && !have_newline)
-    {
-      grub_free (cmdline);
-      cmdline = 0;
-    }
-
   return cmdline;
+
+ fail:
+  grub_free (cmdline);
+  return NULL;
 }
