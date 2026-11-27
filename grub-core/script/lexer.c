@@ -26,7 +26,6 @@
 #include <grub/i18n.h>
 #include <grub/safemath.h>
 
-#define yytext_ptr char *
 #include "grub_script.tab.h"
 #include "grub_script.yy.h"
 
@@ -333,6 +332,8 @@ grub_script_yylex (union YYSTYPE *value,
       lexerstate->text[0] = '\0';
 
       token = yylex (value, lexerstate->yyscanner);
+      if (token == GRUB_PARSER_TOKEN_EOF)
+	return parserstate->err ? GRUB_PARSER_TOKEN_BAD : token;
       if (token == GRUB_PARSER_TOKEN_BAD)
 	break;
 

@@ -1157,6 +1157,12 @@ script = {
 
 script = {
   testcase = native;
+  name = grub_script_long;
+  common = tests/grub_script_long.in;
+};
+
+script = {
+  testcase = native;
   name = grub_script_dollar;
   common = tests/grub_script_dollar.in;
 };

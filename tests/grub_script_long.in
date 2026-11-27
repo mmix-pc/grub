@@ -1,0 +1,12 @@
+#! @BUILD_SHEBANG@
+set -ex
+
+word=$(awk 'BEGIN { for (i = 0; i < 131072; i++) printf "a" }')
+
+@builddir@/grub-script-check <<EOF
+#$word
+echo '$word'
+echo "$word"
+echo '$word
+#$word'
+EOF

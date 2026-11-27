@@ -66,7 +66,7 @@
 
 /* forward declarations */
 static int grub_lexer_unput (const char *input, yyscan_t yyscanner);
-static int grub_lexer_resplit (const char *input, yyscan_t yyscanner);
+static void grub_lexer_resplit (const char *input, int length, yyscan_t yyscanner);
 
 static void  copy_string (struct grub_parser_param *, const char *,
                           unsigned hint);
@@ -101,7 +101,7 @@ typedef size_t yy_size_t;
 %option meta-ecs
 
 %option warn
-%option array
+%option pointer
 %option stack
 %option reentrant
 %option bison-bridge
@@ -198,13 +198,7 @@ POS_MULTILINE   {WORD}?\\\n
 		  else
 		    {
 		      RECORD;
-		      yypush_buffer_state (YY_CURRENT_BUFFER, yyscanner);
-		      if (grub_lexer_resplit (yytext, yyscanner))
-			{
-			  yypop_buffer_state (yyscanner);
-			  return GRUB_PARSER_TOKEN_WORD;
-			}
-		      yyextra->lexerstate->resplit = 1;
+		      grub_lexer_resplit (yytext, yyleng, yyscanner);
 		    }
 		}
 
@@ -212,13 +206,7 @@ POS_MULTILINE   {WORD}?\\\n
 {NAME}          { RECORD; return GRUB_PARSER_TOKEN_NAME; }
 {WORD}          {
                   RECORD;
-		  yypush_buffer_state (YY_CURRENT_BUFFER, yyscanner);
-		  if (grub_lexer_resplit (yytext, yyscanner))
-		    {
-		      yypop_buffer_state (yyscanner);
-		      return GRUB_PARSER_TOKEN_WORD;
-		    }
-		  yyextra->lexerstate->resplit = 1;
+		  grub_lexer_resplit (yytext, yyleng, yyscanner);
                 }
 .               {
                   grub_script_yyerror (yyextra, yytext);
@@ -368,18 +356,17 @@ static void copy_string (struct grub_parser_param *parser, const char *str, unsi
   parser->lexerstate->used += len;
 }
 
-static int
-grub_lexer_resplit (const char *text, yyscan_t yyscanner)
+static void
+grub_lexer_resplit (const char *text, int length, yyscan_t yyscanner)
 {
-  /* resplit text */
-  if (yy_scan_string (text, yyscanner))
-    {
-      yyget_extra (yyscanner)->lexerstate->merge_start = 1;
-      yy_push_state (SPLIT, yyscanner);
-      return 0;
-    }
-  grub_script_yyerror (yyget_extra (yyscanner), 0);
-  return 1;
+  struct yyguts_t *yyg = (struct yyguts_t *) yyscanner;
+
+  /* Pushing the buffer restores the byte after the matched text.  */
+  yypush_buffer_state (YY_CURRENT_BUFFER_LVALUE, yyscanner);
+  yy_scan_bytes (text, length, yyscanner);
+  yyextra->lexerstate->merge_start = 1;
+  yyextra->lexerstate->resplit = 1;
+  yy_push_state (SPLIT, yyscanner);
 }
 
 static int
