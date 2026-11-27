@@ -330,10 +330,16 @@ POS_MULTILINE   {WORD}?\\\n
 int
 yywrap (yyscan_t yyscanner)
 {
+  struct yyguts_t *yyg = (struct yyguts_t *) yyscanner;
+  YY_BUFFER_STATE buffer = YY_CURRENT_BUFFER_LVALUE;
+
   if (yyget_extra (yyscanner)->lexerstate->resplit)
     return 1;
+  if (grub_script_lexer_yywrap (yyget_extra (yyscanner), 0))
+    return 1;
 
-  return grub_script_lexer_yywrap (yyget_extra (yyscanner), 0);
+  yy_delete_buffer (buffer, yyscanner);
+  return 0;
 }
 
 static void copy_string (struct grub_parser_param *parser, const char *str, unsigned hint)
