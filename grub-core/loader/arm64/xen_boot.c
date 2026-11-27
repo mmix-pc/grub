@@ -452,6 +452,7 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
 			 int argc, char *argv[])
 {
   struct linux_arch_kernel_header lh;
+  grub_size_t align;
   struct xen_boot_binary *binary = NULL;
   grub_file_t file = NULL;
 
@@ -468,6 +469,12 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
     goto fail;
   grub_file_seek (file, 0);
 
+  align = lh.pe_image_header.optional_header.section_alignment;
+  if (align == 0 || (align & (align - 1)))
+    {
+      grub_error (GRUB_ERR_BAD_OS, N_("invalid section alignment"));
+      goto fail;
+    }
 
   grub_loader_unset ();
 
@@ -475,7 +482,7 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
   if (binary == NULL)
     goto fail;
 
-  binary->align = lh.pe_image_header.optional_header.section_alignment;
+  binary->align = align;
   grub_errno = xen_boot_binary_load (binary, file, argc, argv);
   if (grub_errno != GRUB_ERR_NONE)
     goto fail;
