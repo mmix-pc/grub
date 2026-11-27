@@ -322,6 +322,7 @@ static grub_err_t
 grub_linux_unload (void)
 {
   grub_efi_boot_services_t *b = grub_efi_system_table->boot_services;
+  grub_efi_status_t status;
 
   grub_initrd_close (&initrd_ctx);
   if (initrd_start)
@@ -340,13 +341,19 @@ grub_linux_unload (void)
 
   if (initrd_lf2_handle != NULL)
     {
-      b->uninstall_multiple_protocol_interfaces (initrd_lf2_handle,
-                                                 &load_file2_guid,
-                                                 &initrd_lf2,
-                                                 &device_path_guid,
-                                                 &initrd_lf2_device_path,
-                                                 NULL);
-      initrd_lf2_handle = NULL;
+      status =
+	b->uninstall_multiple_protocol_interfaces (initrd_lf2_handle,
+						   &load_file2_guid, &initrd_lf2,
+						   &device_path_guid,
+						   &initrd_lf2_device_path, NULL);
+      if (status == GRUB_EFI_SUCCESS)
+        {
+          initrd_lf2_handle = NULL;
+          grub_dl_unref (grub_linux_module);
+        }
+      else
+        grub_dprintf ("linux", "failed to uninstall initrd protocols: 0x%"
+                      PRIxGRUB_EFI_UINTN_T "\n", status);
     }
   initrd_use_loadfile2 = false;
   grub_dl_unref (grub_linux_module);
@@ -401,7 +408,7 @@ grub_efi_initrd_load_file2 (grub_efi_load_file2_t *this,
   grub_efi_status_t status = GRUB_EFI_SUCCESS;
   grub_efi_uintn_t initrd_size;
 
-  if (this != &initrd_lf2 || buffer_size == NULL)
+  if (this != &initrd_lf2 || device_path == NULL || buffer_size == NULL)
     return GRUB_EFI_INVALID_PARAMETER;
 
   if (device_path->type != GRUB_EFI_END_DEVICE_PATH_TYPE ||
@@ -467,12 +474,13 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
     {
       if (initrd_lf2_handle == NULL)
         {
-          status = b->install_multiple_protocol_interfaces (&initrd_lf2_handle,
-                                                            &load_file2_guid,
-                                                            &initrd_lf2,
-                                                            &device_path_guid,
-                                                            &initrd_lf2_device_path,
-                                                            NULL);
+          grub_efi_handle_t handle = NULL;
+
+          status =
+	    b->install_multiple_protocol_interfaces (&handle,
+						     &load_file2_guid, &initrd_lf2,
+						     &device_path_guid,
+						     &initrd_lf2_device_path, NULL);
           if (status == GRUB_EFI_OUT_OF_RESOURCES)
             {
               grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
@@ -483,6 +491,9 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
               grub_error (GRUB_ERR_BAD_ARGUMENT, N_("failed to install protocols"));
               goto fail;
             }
+          initrd_lf2_handle = handle;
+          /* The protocol can outlive the loader if uninstallation fails.  */
+          grub_dl_ref (grub_linux_module);
         }
       grub_initrd_close (&initrd_ctx);
       initrd_ctx = ctx;
