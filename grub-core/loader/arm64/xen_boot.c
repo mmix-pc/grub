@@ -73,7 +73,6 @@ struct xen_boot_binary
 {
   struct xen_boot_binary *next;
   struct xen_boot_binary **prev;
-  bool is_hypervisor;
 
   grub_addr_t start;
   grub_size_t size;
@@ -84,8 +83,6 @@ struct xen_boot_binary
 };
 
 static grub_dl_t my_mod;
-
-static bool loaded;
 
 static struct xen_boot_binary *xen_hypervisor;
 static struct xen_boot_binary *module_head;
@@ -278,29 +275,24 @@ single_binary_unload (struct xen_boot_binary *binary)
   if (!binary)
     return;
 
-  if (binary->start && binary->size > 0)
+  if (binary->start)
     {
       grub_efi_free_pages ((grub_efi_physical_address_t) binary->start,
 			   GRUB_EFI_BYTES_TO_PAGES (binary->size + binary->align));
     }
 
-  if (binary->cmdline && binary->cmdline_size > 0)
+  if (binary->cmdline)
     {
-      grub_free (binary->cmdline);
       grub_dprintf ("xen_loader",
 		    "Module cmdline memory free @ %p size: %d\n",
 		    binary->cmdline, binary->cmdline_size);
+      grub_free (binary->cmdline);
     }
-
-  if (binary->is_hypervisor == false)
-    grub_list_remove (GRUB_AS_LIST (binary));
 
   grub_dprintf ("xen_loader",
 		"Module struct memory free @ %p size: 0x%zx\n",
-		binary, sizeof (binary));
+		binary, sizeof (*binary));
   grub_free (binary);
-
-  return;
 }
 
 static void
@@ -310,19 +302,17 @@ all_binaries_unload (void)
 
   FOR_LIST_ELEMENTS_SAFE (binary, next_binary, module_head)
   {
+    grub_list_remove (GRUB_AS_LIST (binary));
     single_binary_unload (binary);
   }
 
-  if (xen_hypervisor)
-    single_binary_unload (xen_hypervisor);
-
-  return;
+  single_binary_unload (xen_hypervisor);
+  xen_hypervisor = NULL;
 }
 
 static grub_err_t
 xen_unload (void)
 {
-  loaded = false;
   all_binaries_unload ();
 #ifdef USE_DEVICE_TREE
   grub_fdt_unload ();
@@ -372,7 +362,6 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
 							     binary->align),
 		      binary->size) != (grub_ssize_t) binary->size)
     {
-      single_binary_unload (binary);
       grub_error (GRUB_ERR_BAD_OS, N_("premature end of file %s"), argv[0]);
       return;
     }
@@ -383,7 +372,6 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
       binary->cmdline = grub_zalloc (binary->cmdline_size);
       if (!binary->cmdline)
 	{
-	  single_binary_unload (binary);
 	  grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
 	  return;
 	}
@@ -408,16 +396,12 @@ static grub_err_t
 grub_cmd_xen_module (grub_command_t cmd __attribute__((unused)),
 		     int argc, char *argv[])
 {
-
   struct xen_boot_binary *module = NULL;
-  grub_file_t file = 0;
+  grub_file_t file = NULL;
   int nounzip = 0;
 
   if (!argc)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
-      goto fail;
-    }
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
   if (grub_strcmp (argv[0], "--nounzip") == 0)
     {
@@ -427,24 +411,16 @@ grub_cmd_xen_module (grub_command_t cmd __attribute__((unused)),
     }
 
   if (!argc)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
-      goto fail;
-    }
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
-  if (loaded == false)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT,
-		  N_("you need to load the Xen Hypervisor first"));
-      goto fail;
-    }
+  if (xen_hypervisor == NULL)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT,
+		       N_("you need to load the Xen Hypervisor first"));
 
-  module =
-    (struct xen_boot_binary *) grub_zalloc (sizeof (struct xen_boot_binary));
+  module = grub_zalloc (sizeof (*module));
   if (!module)
     return grub_errno;
 
-  module->is_hypervisor = false;
   module->align = 4096;
 
   grub_dprintf ("xen_loader", "Init module and node info\n");
@@ -456,15 +432,27 @@ grub_cmd_xen_module (grub_command_t cmd __attribute__((unused)),
     goto fail;
 
   xen_boot_binary_load (module, file, argc, argv);
-  if (grub_errno == GRUB_ERR_NONE)
-    grub_list_push (GRUB_AS_LIST_P (&module_head), GRUB_AS_LIST (module));
+  if (grub_errno != GRUB_ERR_NONE)
+    goto fail;
+
+  grub_file_close (file);
+  file = NULL;
+  if (grub_errno != GRUB_ERR_NONE)
+    goto fail;
+
+  grub_list_push (GRUB_AS_LIST_P (&module_head), GRUB_AS_LIST (module));
+  return GRUB_ERR_NONE;
 
  fail:
   if (file)
-    grub_file_close (file);
-  if (grub_errno != GRUB_ERR_NONE)
-    single_binary_unload (module);
+    {
+      struct grub_error_saved saved_err;
 
+      grub_error_save (&saved_err);
+      grub_file_close (file);
+      grub_error_load (&saved_err);
+    }
+  single_binary_unload (module);
   return grub_errno;
 }
 
@@ -473,15 +461,13 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
 			 int argc, char *argv[])
 {
   struct linux_arch_kernel_header lh;
+  struct xen_boot_binary *binary = NULL;
   grub_file_t file = NULL;
 
-  grub_dl_ref (my_mod);
-
   if (!argc)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
-      goto fail;
-    }
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
+
+  grub_dl_ref (my_mod);
 
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_XEN_HYPERVISOR);
   if (!file)
@@ -491,36 +477,37 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
     goto fail;
   grub_file_seek (file, 0);
 
-  /* if another module has called grub_loader_set,
-     we need to make sure that another module is unloaded properly */
   grub_loader_unset ();
 
-  xen_hypervisor =
-    (struct xen_boot_binary *) grub_zalloc (sizeof (struct xen_boot_binary));
-  if (!xen_hypervisor)
-    return grub_errno;
+  binary = grub_zalloc (sizeof (*binary));
+  if (binary == NULL)
+    goto fail;
 
-  xen_hypervisor->is_hypervisor = true;
-  xen_hypervisor->align
-    = (grub_size_t) lh.pe_image_header.optional_header.section_alignment;
+  binary->align = lh.pe_image_header.optional_header.section_alignment;
+  xen_boot_binary_load (binary, file, argc, argv);
+  if (grub_errno != GRUB_ERR_NONE)
+    goto fail;
 
-  xen_boot_binary_load (xen_hypervisor, file, argc, argv);
-  if (grub_errno == GRUB_ERR_NONE)
-    {
-      grub_loader_set (xen_boot, xen_unload, 0);
-      loaded = true;
-    }
+  grub_file_close (file);
+  file = NULL;
+  if (grub_errno != GRUB_ERR_NONE)
+    goto fail;
+
+  xen_hypervisor = binary;
+  grub_loader_set (xen_boot, xen_unload, 0);
+  return GRUB_ERR_NONE;
 
 fail:
   if (file)
-    grub_file_close (file);
-  if (grub_errno != GRUB_ERR_NONE)
     {
-      loaded = false;
-      all_binaries_unload ();
-      grub_dl_unref (my_mod);
-    }
+      struct grub_error_saved saved_err;
 
+      grub_error_save (&saved_err);
+      grub_file_close (file);
+      grub_error_load (&saved_err);
+    }
+  single_binary_unload (binary);
+  grub_dl_unref (my_mod);
   return grub_errno;
 }
 
