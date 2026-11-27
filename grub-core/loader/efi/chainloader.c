@@ -248,7 +248,7 @@ grub_cmd_chainloader (grub_command_t cmd __attribute__ ((unused)),
   grub_ssize_t size;
   grub_efi_status_t status;
   grub_efi_boot_services_t *b;
-  grub_device_t dev = 0;
+  grub_device_t dev;
   grub_efi_device_path_t *dp = NULL, *file_path = NULL;
   grub_efi_loaded_image_t *loaded_image;
   char *filename;
@@ -272,11 +272,8 @@ grub_cmd_chainloader (grub_command_t cmd __attribute__ ((unused)),
   if (! file)
     goto fail;
 
-  /* Get the root device's device path.  */
-  dev = grub_device_open (0);
-  if (dev == NULL)
-    ;
-  else if (dev->disk)
+  dev = file->device;
+  if (dev->disk)
     dev_handle = grub_efidisk_get_device_handle (dev->disk);
   else if (dev->net && dev->net->server)
     {
@@ -472,7 +469,6 @@ grub_cmd_chainloader (grub_command_t cmd __attribute__ ((unused)),
     }
 
   grub_file_close (file);
-  grub_device_close (dev);
 
   /* We're finished with the source image buffer and file path now. */
   b->free_pages (address, pages);
@@ -482,9 +478,6 @@ grub_cmd_chainloader (grub_command_t cmd __attribute__ ((unused)),
   return 0;
 
  fail:
-
-  if (dev)
-    grub_device_close (dev);
 
   if (file)
     grub_file_close (file);
