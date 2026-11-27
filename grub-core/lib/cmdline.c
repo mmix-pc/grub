@@ -18,6 +18,8 @@
  */
 
 #include <grub/lib/cmdline.h>
+#include <grub/err.h>
+#include <grub/i18n.h>
 #include <grub/misc.h>
 
 static unsigned int
@@ -98,4 +100,64 @@ grub_create_loader_cmdline (int argc, char *argv[], char *buf,
   *buf = '\0';
 
   return grub_verify_string (orig_buf, type);
+}
+
+static int
+hex_digit (int c)
+{
+  if (grub_isdigit (c))
+    return c - '0';
+
+  c = grub_tolower (c);
+  if (c >= 'a' && c <= 'f')
+    return c - 'a' + 10;
+
+  return -1;
+}
+
+static int
+hex_byte (const char *hex)
+{
+  int hi = hex_digit (hex[0]);
+  int lo = hex_digit (hex[1]);
+
+  if (hi < 0 || lo < 0)
+    return -1;
+
+  return (hi << 4) | lo;
+}
+
+grub_size_t
+grub_hex_cmdline_size (const char *hex)
+{
+  grub_size_t length = grub_strlen (hex);
+
+  return length % 2 ? 0 : length / 2 + 1;
+}
+
+grub_err_t
+grub_create_hex_loader_cmdline (const char *hex, char *buf, grub_size_t size,
+				enum grub_verify_string_type type)
+{
+  grub_size_t required = grub_hex_cmdline_size (hex);
+  unsigned char *out = (unsigned char *) buf;
+
+  if (required == 0)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("invalid hex command line"));
+  if (required > size)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("command line is too long"));
+
+  for (; *hex; hex += 2)
+    {
+      int byte = hex_byte (hex);
+
+      if (byte <= 0)
+	return grub_error (GRUB_ERR_BAD_ARGUMENT,
+			   N_("invalid hex command line"));
+
+      *out++ = byte;
+    }
+
+  *out = '\0';
+  return grub_verify_string (buf, type);
 }

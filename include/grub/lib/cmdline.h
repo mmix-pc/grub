@@ -29,4 +29,15 @@ unsigned int grub_loader_cmdline_size (int argc, char *argv[]);
 grub_err_t grub_create_loader_cmdline (int argc, char *argv[], char *buf,
 				       grub_size_t size, enum grub_verify_string_type type);
 
+/* Return the decoded size including the terminating NUL, or zero
+   if HEX has odd length.  This does not validate the digits or set
+   grub_errno.  */
+grub_size_t grub_hex_cmdline_size (const char *hex);
+
+/* HEX and BUF must not overlap.  On error, BUF may contain a
+   partial, unterminated string.  */
+grub_err_t grub_create_hex_loader_cmdline (const char *hex, char *buf,
+					   grub_size_t size,
+					   enum grub_verify_string_type type);
+
 #endif /* ! GRUB_CMDLINE_HEADER */
