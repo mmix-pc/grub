@@ -324,7 +324,7 @@ xen_unload (void)
 
 static grub_err_t
 xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
-		      int argc, char *argv[])
+		      int argc, char *argv[], bool cmdline_required)
 {
   grub_size_t alloc_size;
 
@@ -361,7 +361,7 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
     return grub_error (GRUB_ERR_BAD_OS, N_("premature end of file %s"),
 		       argv[0]);
 
-  if (argc > 1)
+  if (argc > 1 || cmdline_required)
     {
       grub_err_t err;
 
@@ -377,11 +377,6 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
       grub_dprintf ("xen_loader",
 		    "Xen_boot cmdline @ %p %s, size: %d\n",
 		    binary->cmdline, binary->cmdline, binary->cmdline_size);
-    }
-  else
-    {
-      binary->cmdline_size = 0;
-      binary->cmdline = NULL;
     }
 
   return GRUB_ERR_NONE;
@@ -426,7 +421,7 @@ grub_cmd_xen_module (grub_command_t cmd __attribute__((unused)),
   if (!file)
     goto fail;
 
-  grub_errno = xen_boot_binary_load (module, file, argc, argv);
+  grub_errno = xen_boot_binary_load (module, file, argc, argv, false);
   if (grub_errno != GRUB_ERR_NONE)
     goto fail;
 
@@ -479,7 +474,7 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
     goto fail;
 
   binary->align = lh.pe_image_header.optional_header.section_alignment;
-  grub_errno = xen_boot_binary_load (binary, file, argc, argv);
+  grub_errno = xen_boot_binary_load (binary, file, argc, argv, true);
   if (grub_errno != GRUB_ERR_NONE)
     goto fail;
 
