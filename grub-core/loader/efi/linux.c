@@ -33,6 +33,7 @@
 #include <grub/i18n.h>
 #include <grub/lib/cmdline.h>
 #include <grub/verify.h>
+#include <grub/safemath.h>
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
@@ -206,7 +207,8 @@ grub_arch_efi_linux_boot_image (grub_addr_t addr, grub_size_t size, char *args)
   bool override_dp = false;
   grub_efi_char16_t *load_options;
   grub_efi_uintn_t load_options_pages;
-  grub_size_t args_len, utf16_len;
+  grub_size_t args_len, utf16_len, allocation_size;
+  grub_efi_uint32_t load_options_size;
 
   mempath = grub_malloc (2 * sizeof (grub_efi_memory_mapped_device_path_t));
   if (!mempath)
@@ -279,25 +281,39 @@ grub_arch_efi_linux_boot_image (grub_addr_t addr, grub_size_t size, char *args)
     grub_free (mempath);  /* the image's loader made its own copy */
 
   args_len = grub_strlen (args);
-  load_options_pages =
-    GRUB_EFI_BYTES_TO_PAGES ((args_len + 1) * sizeof (*load_options));
+  if (grub_mul (args_len, sizeof (*load_options), &allocation_size) ||
+      grub_add (allocation_size, sizeof (*load_options), &allocation_size) ||
+      ALIGN_UP_OVF (allocation_size, GRUB_EFI_PAGE_SIZE, &allocation_size))
+    {
+      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("command line too long"));
+      goto unload;
+    }
+
+  load_options_pages = allocation_size / GRUB_EFI_PAGE_SIZE;
   load_options = grub_efi_allocate_any_pages (load_options_pages);
   if (load_options == NULL)
     goto unload;
 
   utf16_len = grub_utf8_to_utf16 (load_options, args_len,
 				  (const grub_uint8_t *) args, args_len, NULL);
+  if (grub_mul (utf16_len + 1, sizeof (*load_options), &load_options_size))
+    {
+      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("command line too long"));
+      goto free_options;
+    }
+
   load_options[utf16_len] = 0;
   loaded_image->load_options = load_options;
-  loaded_image->load_options_size = (utf16_len + 1) * sizeof (*load_options);
+  loaded_image->load_options_size = load_options_size;
 
   grub_dprintf ("linux", "starting image %p\n", image_handle);
   status = grub_efi_start_image (image_handle, 0, NULL);
 
   /* When successful, not reached */
   grub_error (GRUB_ERR_BAD_OS, "start_image() returned 0x%" PRIxGRUB_EFI_UINTN_T, status);
-  grub_efi_free_pages ((grub_addr_t) load_options, load_options_pages);
   loaded_image->load_options = NULL;
+free_options:
+  grub_efi_free_pages ((grub_addr_t) load_options, load_options_pages);
 unload:
   /* Restore the device path so the image's loader frees its own copy. */
   if (override_dp)
