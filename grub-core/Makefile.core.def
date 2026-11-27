@@ -2286,6 +2286,11 @@ module = {
 };
 
 module = {
+  name = loader_cmdline_test;
+  common = tests/loader_cmdline_test.c;
+};
+
+module = {
   name = strtoull_test;
   common = tests/strtoull_test.c;
 };

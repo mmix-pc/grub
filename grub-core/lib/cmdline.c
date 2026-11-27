@@ -17,6 +17,7 @@
  *  along with GRUB.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <grub/i18n.h>
 #include <grub/lib/cmdline.h>
 #include <grub/misc.h>
 
@@ -39,8 +40,7 @@ check_arg (char *c, int *has_space)
       c++;
     }
 
-  /* For separator space or NULL.  */
-  return size + 1;
+  return size;
 }
 
 unsigned int
@@ -53,8 +53,7 @@ grub_loader_cmdline_size (int argc, char *argv[])
   for (i = 0; i < argc; i++)
     {
       has_space = 0;
-      size += check_arg (argv[i], &has_space);
-
+      size += check_arg (argv[i], &has_space) + 1;
     }
 
   return size ? size : 1;
@@ -69,14 +68,22 @@ grub_create_loader_cmdline (int argc, char *argv[], char *buf,
   unsigned int arg_size;
   char *c, *orig_buf = buf;
 
+  if (size == 0)
+    goto too_long;
+
+  /* Reserve space for the terminating NUL, even between arguments.  */
+  size--;
+
   for (i = 0; i < argc; i++)
     {
       c = argv[i];
       space = 0;
       arg_size = check_arg (argv[i], &space);
+      if (i + 1 < argc)
+	arg_size++;
 
-      if (size < arg_size)
-	break;
+      if (arg_size > size)
+	goto too_long;
 
       size -= arg_size;
 
@@ -92,10 +99,13 @@ grub_create_loader_cmdline (int argc, char *argv[], char *buf,
 	*buf++ = '"';
 
       if (i + 1 < argc)
-   *buf++ = ' ';
+	*buf++ = ' ';
     }
 
   *buf = '\0';
 
   return grub_verify_string (orig_buf, type);
+
+ too_long:
+  return grub_error (GRUB_ERR_OUT_OF_RANGE, N_("command line is too long"));
 }

@@ -26,6 +26,7 @@
 #define LINUX_IMAGE "BOOT_IMAGE="
 
 unsigned int grub_loader_cmdline_size (int argc, char *argv[]);
+/* SIZE includes the terminating NUL.  On error, BUF need not be terminated.  */
 grub_err_t grub_create_loader_cmdline (int argc, char *argv[], char *buf,
 				       grub_size_t size, enum grub_verify_string_type type);
 
