@@ -312,6 +312,7 @@ grub_arch_efi_linux_boot_image (grub_addr_t addr, grub_size_t size, char *args)
   /* When successful, not reached */
   grub_error (GRUB_ERR_BAD_OS, "start_image() returned 0x%" PRIxGRUB_EFI_UINTN_T, status);
   loaded_image->load_options = NULL;
+  loaded_image->load_options_size = 0;
 free_options:
   grub_efi_free_pages ((grub_addr_t) load_options, load_options_pages);
 unload:
