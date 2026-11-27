@@ -26,13 +26,13 @@
 #include <grub/loader.h>
 #include <grub/misc.h>
 #include <grub/mm.h>
+#include <grub/safemath.h>
 #include <grub/types.h>
 #include <grub/efi/efi.h>
 #include <grub/efi/fdtload.h>
 #include <grub/efi/memory.h>
 #include <grub/i18n.h>
 #include <grub/lib/cmdline.h>
-#include <grub/safemath.h>
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
@@ -77,6 +77,7 @@ struct xen_boot_binary
   grub_addr_t start;
   grub_size_t size;
   grub_size_t align;
+  grub_efi_uintn_t pages;
 
   char *cmdline;
   int cmdline_size;
@@ -278,7 +279,7 @@ single_binary_unload (struct xen_boot_binary *binary)
   if (binary->start)
     {
       grub_efi_free_pages ((grub_efi_physical_address_t) binary->start,
-			   GRUB_EFI_BYTES_TO_PAGES (binary->size + binary->align));
+			   binary->pages);
     }
 
   if (binary->cmdline)
@@ -326,34 +327,29 @@ static grub_err_t
 xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
 		      int argc, char *argv[])
 {
-  grub_size_t alloc_size;
+  grub_off_t file_size = grub_file_size (file);
+  grub_size_t allocation_size;
 
-  binary->size = grub_file_size (file);
+  if (file_size == GRUB_FILE_SIZE_UNKNOWN)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT,
+		       N_("cannot read a file of unknown size"));
+  if (file_size > GRUB_SSIZE_MAX)
+    return grub_error (GRUB_ERR_OUT_OF_RANGE, N_("file is too large"));
+
+  binary->size = file_size;
   grub_dprintf ("xen_loader", "Xen_boot file size: 0x%zx\n", binary->size);
 
-  if (grub_add (binary->size, binary->align, &alloc_size))
-    {
-      grub_error (GRUB_ERR_OUT_OF_RANGE,
-		  N_("Xen image size causes overflow"));
-      return grub_errno;
-    }
+  if (grub_add (binary->size, binary->align, &allocation_size) ||
+      ALIGN_UP_OVF (allocation_size, GRUB_EFI_PAGE_SIZE, &allocation_size))
+    return grub_error (GRUB_ERR_OUT_OF_RANGE, N_("file is too large"));
 
-  /* Ensure alloc_size won't overflow in GRUB_EFI_BYTES_TO_PAGES ((bytes)+0xfff) */
-  if (alloc_size > GRUB_SIZE_MAX - 0xfff)
-    {
-      grub_error (GRUB_ERR_OUT_OF_RANGE,
-		  N_("Xen image size too large for page calculation"));
-      return grub_errno;
-    }
-
-  binary->start
-    = (grub_addr_t) grub_efi_allocate_any_pages (GRUB_EFI_BYTES_TO_PAGES
-						 (alloc_size));
+  binary->pages = allocation_size / GRUB_EFI_PAGE_SIZE;
+  binary->start = (grub_addr_t) grub_efi_allocate_any_pages (binary->pages);
   if (!binary->start)
-    return grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
+    return grub_errno;
 
-  grub_dprintf ("xen_loader", "Xen_boot numpages: 0x%zx\n",
-	        GRUB_EFI_BYTES_TO_PAGES (alloc_size));
+  grub_dprintf ("xen_loader", "Xen_boot numpages: 0x%" PRIxGRUB_EFI_UINTN_T "\n",
+		binary->pages);
 
   if (grub_file_read (file, (void *) xen_boot_address_align (binary->start,
 							     binary->align),
@@ -471,6 +467,7 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
   if (grub_arch_efi_linux_load_image_header (file, &lh) != GRUB_ERR_NONE)
     goto fail;
   grub_file_seek (file, 0);
+
 
   grub_loader_unset ();
 
