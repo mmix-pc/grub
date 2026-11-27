@@ -204,8 +204,9 @@ grub_arch_efi_linux_boot_image (grub_addr_t addr, grub_size_t size, char *args)
   grub_efi_device_path_t *saved_file_path = NULL;
   grub_efi_device_path_t *saved_device_path = NULL;
   bool override_dp = false;
-  grub_size_t len;
-  grub_size_t args_len;
+  grub_efi_char16_t *load_options;
+  grub_efi_uintn_t load_options_pages;
+  grub_size_t args_len, utf16_len;
 
   mempath = grub_malloc (2 * sizeof (grub_efi_memory_mapped_device_path_t));
   if (!mempath)
@@ -278,25 +279,24 @@ grub_arch_efi_linux_boot_image (grub_addr_t addr, grub_size_t size, char *args)
     grub_free (mempath);  /* the image's loader made its own copy */
 
   args_len = grub_strlen (args);
-  len = (args_len + 1) * sizeof (grub_efi_char16_t);
-  loaded_image->load_options =
-    grub_efi_allocate_any_pages (GRUB_EFI_BYTES_TO_PAGES (len));
-  if (!loaded_image->load_options)
+  load_options_pages =
+    GRUB_EFI_BYTES_TO_PAGES ((args_len + 1) * sizeof (*load_options));
+  load_options = grub_efi_allocate_any_pages (load_options_pages);
+  if (load_options == NULL)
     goto unload;
 
-  len = grub_utf8_to_utf16 (loaded_image->load_options, len,
-			    (grub_uint8_t *) args, args_len, NULL);
-  /* NUL terminate. */
-  ((grub_efi_char16_t *) loaded_image->load_options)[len++] = 0;
-  loaded_image->load_options_size = len * sizeof (grub_efi_char16_t);
+  utf16_len = grub_utf8_to_utf16 (load_options, args_len,
+				  (const grub_uint8_t *) args, args_len, NULL);
+  load_options[utf16_len] = 0;
+  loaded_image->load_options = load_options;
+  loaded_image->load_options_size = (utf16_len + 1) * sizeof (*load_options);
 
   grub_dprintf ("linux", "starting image %p\n", image_handle);
   status = grub_efi_start_image (image_handle, 0, NULL);
 
   /* When successful, not reached */
   grub_error (GRUB_ERR_BAD_OS, "start_image() returned 0x%" PRIxGRUB_EFI_UINTN_T, status);
-  grub_efi_free_pages ((grub_addr_t) loaded_image->load_options,
-		       GRUB_EFI_BYTES_TO_PAGES (len));
+  grub_efi_free_pages ((grub_addr_t) load_options, load_options_pages);
   loaded_image->load_options = NULL;
 unload:
   /* Restore the device path so the image's loader frees its own copy. */
