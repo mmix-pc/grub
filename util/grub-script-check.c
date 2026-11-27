@@ -102,41 +102,36 @@ static grub_err_t
 get_config_line (char **line, int cont __attribute__ ((unused)), void *data)
 {
   struct main_ctx *ctx = data;
-  int i;
-  char *cmdline = 0;
+  FILE *file = ctx->file ?: stdin;
+  char *cmdline = NULL;
   size_t len = 0;
   ssize_t curread;
 
-  curread = getline (&cmdline, &len, (ctx->file ?: stdin));
-  if (curread == -1)
+  *line = NULL;
+  curread = getline (&cmdline, &len, file);
+  if (curread < 0)
     {
-      *line = 0;
-      grub_errno = GRUB_ERR_READ_ERROR;
-
-      if (cmdline)
-	free (cmdline);
-      return grub_errno;
+      free (cmdline);
+      if (feof (file))
+	return GRUB_ERR_NONE;
+      return grub_error (GRUB_ERR_READ_ERROR, N_("cannot read script: %s"),
+			 strerror (errno));
     }
 
   if (ctx->arguments.verbose)
     grub_printf ("%s", cmdline);
 
-  for (i = 0; cmdline[i] != '\0'; i++)
+  if (curread > 0 && cmdline[curread - 1] == '\n')
     {
-      /* Replace tabs and carriage returns with spaces.  */
-      if (cmdline[i] == '\t' || cmdline[i] == '\r')
-	cmdline[i] = ' ';
-
-      /* Replace '\n' with '\0'.  */
-      if (cmdline[i] == '\n')
-	cmdline[i] = '\0';
+      curread--;
+      if (curread > 0 && cmdline[curread - 1] == '\r')
+	curread--;
     }
+  cmdline[curread] = '\0';
 
   ctx->lineno++;
-  *line = grub_strdup (cmdline);
-
-  free (cmdline);
-  return 0;
+  *line = cmdline;
+  return GRUB_ERR_NONE;
 }
 
 int
@@ -183,7 +178,8 @@ main (int argc, char *argv[])
   do
     {
       input = 0;
-      get_config_line (&input, 0, &ctx);
+      if (get_config_line (&input, 0, &ctx) != GRUB_ERR_NONE)
+	grub_util_error ("%s", grub_errmsg);
       if (! input)
 	break;
       found_input = 1;
