@@ -72,6 +72,7 @@ static void grub_lexer_resplit (const char *input, int length, yyscan_t yyscanne
 
 static void  copy_string (struct grub_parser_param *, const char *,
                           unsigned hint);
+static int copy_byte (struct grub_parser_param *, unsigned long);
 
 %}
 
@@ -131,21 +132,24 @@ NAME            [[:alpha:]_][[:alnum:]_]*
 
 ESC             \\(.|\n)
 SQCHR           [^\']
+DSQCHR          {ESC}|[^\\\']
 DQCHR           {ESC}|[^\\\"]
 DQSTR           \"{DQCHR}*\"
 I18NSTR         \$\"{DQCHR}*\"
 SQSTR           \'{SQCHR}*\'
+DSQSTR          \$\'{DSQCHR}*\'
 SPECIAL         \?|\#|\*|\@
 VARIABLE        ${NAME}|$\{{NAME}\}|${DIGITS}|$\{{DIGITS}\}|${SPECIAL}|$\{{SPECIAL}\}
-WORD            ({CHAR}|{DQSTR}|{SQSTR}|{ESC}|{VARIABLE}|{I18NSTR})+
+WORD            ({CHAR}|{DQSTR}|{SQSTR}|{ESC}|{VARIABLE}|{I18NSTR}|{DSQSTR})+
 
-MULTILINE       {WORD}?((\"{DQCHR}*)|(\$\"{DQCHR}*)|(\'{SQCHR}*))
+MULTILINE       {WORD}?((\"{DQCHR}*)|(\$\"{DQCHR}*)|(\'{SQCHR}*)|(\$\'{DSQCHR}*))
 POS_MULTILINE   {WORD}?\\\n
 
 %x              SPLIT
 %x              DQUOTE
 %x              I18NQUOTE
 %x              SQUOTE
+%x              DSQUOTE
 %x              VAR
 
 %%
@@ -228,6 +232,10 @@ POS_MULTILINE   {WORD}?\\\n
                   yy_push_state (SQUOTE, yyscanner);
                   ARG (GRUB_SCRIPT_ARG_TYPE_TEXT);
                 }
+  "\$\'"        {
+                  yy_push_state (DSQUOTE, yyscanner);
+                  ARG (GRUB_SCRIPT_ARG_TYPE_TEXT);
+                }
   "\$\""        {
                   yy_push_state (I18NQUOTE, yyscanner);
                   ARG (GRUB_SCRIPT_ARG_TYPE_GETTEXT);
@@ -278,6 +286,45 @@ POS_MULTILINE   {WORD}?\\\n
                   ARG (GRUB_SCRIPT_ARG_TYPE_SQSTR);
                 }
   [^\']+        { COPY (yytext, yyleng); }
+}
+
+<DSQUOTE>{
+  \'            {
+                  yy_pop_state (yyscanner);
+                  ARG (GRUB_SCRIPT_ARG_TYPE_SQSTR);
+                }
+  \\[\'\"\\]    { COPY (yytext + 1, 1); }
+  \\a           { COPY ("\a", 1); }
+  \\b           { COPY ("\b", 1); }
+  \\[eE]        { COPY ("\033", 1); }
+  \\f           { COPY ("\f", 1); }
+  \\n           { COPY ("\n", 1); }
+  \\r           { COPY ("\r", 1); }
+  \\t           { COPY ("\t", 1); }
+  \\v           { COPY ("\v", 1); }
+  \\[0-7]{1,3}   {
+                  if (copy_byte (yyextra, grub_strtoul (yytext + 1, 0, 8)))
+                    return GRUB_PARSER_TOKEN_BAD;
+                }
+  \\x[0-9a-fA-F]{1,2} {
+                  if (copy_byte (yyextra, grub_strtoul (yytext + 2, 0, 16)))
+                    return GRUB_PARSER_TOKEN_BAD;
+                }
+  \\c\\\\       |
+  \\c[^\n\\\']   {
+                  int c = grub_toupper (yytext[2]);
+                  int byte = (c == '?' ? 0x7f :
+                              (c >= '@' && c <= '_' ? c - '@' : 0));
+
+                  if (copy_byte (yyextra, byte))
+                    return GRUB_PARSER_TOKEN_BAD;
+                }
+  \\            |
+  \\(.|\n)      {
+                  grub_script_yyerror (yyextra, N_("invalid escape sequence"));
+                  return GRUB_PARSER_TOKEN_BAD;
+                }
+  [^\\\']+      { COPY (yytext, yyleng); }
 }
 
 <DQUOTE>{
@@ -356,6 +403,21 @@ static void copy_string (struct grub_parser_param *parser, const char *str, unsi
     }
   grub_strcpy (parser->lexerstate->text + parser->lexerstate->used - 1, str);
   parser->lexerstate->used += len;
+}
+
+static int
+copy_byte (struct grub_parser_param *parser, unsigned long byte)
+{
+  unsigned char str[2] = { byte, 0 };
+
+  if (byte == 0 || byte > 0xff)
+    {
+      grub_script_yyerror (parser, N_("invalid byte escape"));
+      return 1;
+    }
+
+  copy_string (parser, (const char *) str, 1);
+  return 0;
 }
 
 static void
