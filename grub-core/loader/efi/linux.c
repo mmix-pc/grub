@@ -323,6 +323,7 @@ grub_linux_unload (void)
 {
   grub_efi_boot_services_t *b = grub_efi_system_table->boot_services;
 
+  grub_initrd_close (&initrd_ctx);
   if (initrd_start)
     grub_efi_free_pages ((grub_efi_physical_address_t) initrd_start,
 			 GRUB_EFI_BYTES_TO_PAGES (initrd_end - initrd_start));
@@ -332,6 +333,7 @@ grub_linux_unload (void)
   grub_efi_free_pages ((grub_addr_t) kernel_addr,
 		       GRUB_EFI_BYTES_TO_PAGES (kernel_size));
   kernel_addr = NULL;
+  kernel_size = 0;
 #if !defined(__i386__) && !defined(__x86_64__)
   grub_fdt_unload ();
 #endif
@@ -409,6 +411,9 @@ grub_efi_initrd_load_file2 (grub_efi_load_file2_t *this,
   if (boot_policy)
     return GRUB_EFI_UNSUPPORTED;
 
+  if (initrd_ctx.components == NULL)
+    return GRUB_EFI_NOT_FOUND;
+
   initrd_size = grub_get_initrd_size (&initrd_ctx);
   if (buffer == NULL || *buffer_size < initrd_size)
     {
@@ -435,6 +440,7 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
   void *__attribute__ ((unused)) initrd_mem = NULL;
   grub_efi_boot_services_t *b = grub_efi_system_table->boot_services;
   grub_efi_status_t status;
+  struct grub_linux_initrd_context ctx = {0, 0, 0};
 
   if (argc == 0)
     {
@@ -454,7 +460,7 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
       goto fail;
     }
 
-  if (grub_initrd_init (argc, argv, &initrd_ctx))
+  if (grub_initrd_init (argc, argv, &ctx))
     goto fail;
 
   if (initrd_use_loadfile2)
@@ -478,12 +484,14 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
               goto fail;
             }
         }
+      grub_initrd_close (&initrd_ctx);
+      initrd_ctx = ctx;
       grub_dprintf ("linux", "Using LoadFile2 initrd loading protocol\n");
       return GRUB_ERR_NONE;
     }
 
 #if !defined(__i386__) && !defined(__x86_64__)
-  initrd_size = grub_get_initrd_size (&initrd_ctx);
+  initrd_size = grub_get_initrd_size (&ctx);
   grub_dprintf ("linux", "Loading initrd\n");
 
   initrd_pages = (GRUB_EFI_BYTES_TO_PAGES (initrd_size));
@@ -495,12 +503,15 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
       goto fail;
     }
 
-  if (grub_initrd_load (&initrd_ctx, initrd_mem))
+  if (grub_initrd_load (&ctx, initrd_mem))
     {
       grub_efi_free_pages ((grub_addr_t) initrd_mem, initrd_pages);
       goto fail;
     }
 
+  if (initrd_start)
+    grub_efi_free_pages ((grub_efi_physical_address_t) initrd_start,
+			 GRUB_EFI_BYTES_TO_PAGES (initrd_end - initrd_start));
   initrd_start = (grub_addr_t) initrd_mem;
   initrd_end = initrd_start + initrd_size;
   grub_dprintf ("linux", "[addr=%p, size=0x%x]\n",
@@ -508,7 +519,7 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
 #endif
 
  fail:
-  grub_initrd_close (&initrd_ctx);
+  grub_initrd_close (&ctx);
 
   return grub_errno;
 }
