@@ -159,6 +159,10 @@ grub_macho_cmds_iterate (grub_macho_t macho,
   for (i = 0; i < macho->ncmdsXX; i++)
     {
       struct grub_macho_cmd *hdr = (struct grub_macho_cmd *) hdrs;
+      if (hdr->cmdsize < sizeof (*hdr)
+	  || (grub_size_t) (hdrs - macho->cmdsXX) + hdr->cmdsize
+	     > macho->cmdsizeXX)
+	return grub_error (GRUB_ERR_BAD_OS, "invalid Mach-O command size");
       if (hook (macho, hdr, hook_arg))
 	break;
       hdrs += hdr->cmdsize;
@@ -268,6 +272,8 @@ struct do_load_ctx
   char *offset;
   const char *filename;
   int *darwin_version;
+  grub_macho_addr_t alloc_start;
+  grub_macho_addr_t alloc_end;
 };
 
 static int
@@ -285,6 +291,14 @@ do_load(grub_macho_t _macho,
     return 0;
   if (! hdr->vmsize)
     return 0;
+
+  if (hdr->vmaddr < ctx->alloc_start
+      || hdr->vmaddr > ctx->alloc_end
+      || hdr->vmsize > ctx->alloc_end - hdr->vmaddr)
+    {
+      grub_error (GRUB_ERR_BAD_OS, "Mach-O segment vmaddr out of bounds");
+      return 1;
+    }
 
   if (hdr->filesize)
     {
@@ -349,11 +363,21 @@ grub_err_t
 SUFFIX (grub_macho_load) (grub_macho_t macho, const char *filename,
 			  char *offset, int flags, int *darwin_version)
 {
+  grub_macho_addr_t seg_start = (grub_macho_addr_t) -1, seg_end = 0;
+  grub_err_t err;
+
+  err = SUFFIX (grub_macho_size) (macho, &seg_start, &seg_end, flags,
+				  filename);
+  if (err)
+    return err;
+
   struct do_load_ctx ctx = {
     .flags = flags,
     .offset = offset,
     .filename = filename,
-    .darwin_version = darwin_version
+    .darwin_version = darwin_version,
+    .alloc_start = seg_start,
+    .alloc_end = seg_end,
   };
 
   if (darwin_version)
