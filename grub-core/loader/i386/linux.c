@@ -63,8 +63,6 @@ GRUB_MOD_LICENSE ("GPLv3+");
 #define ACCEPTS_PURE_TEXT 1
 #endif
 
-static grub_dl_t my_mod;
-
 static grub_size_t linux_mem_size;
 static int loaded;
 static void *prot_mode_mem;
@@ -667,7 +665,7 @@ grub_linux_boot (void)
 static grub_err_t
 grub_linux_unload (void)
 {
-  grub_dl_unref (my_mod);
+  grub_dl_unref (grub_linux_module);
   loaded = 0;
   grub_free (linux_cmdline);
   linux_cmdline = 0;
@@ -688,7 +686,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   int relocatable;
   grub_uint64_t preferred_address = GRUB_LINUX_BZIMAGE_ADDR;
 
-  grub_dl_ref (my_mod);
+  grub_dl_ref (grub_linux_module);
 
   if (argc == 0)
     {
@@ -1057,7 +1055,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 
   if (grub_errno != GRUB_ERR_NONE)
     {
-      grub_dl_unref (my_mod);
+      grub_dl_unref (grub_linux_module);
       loaded = 0;
     }
 
@@ -1177,7 +1175,7 @@ GRUB_MOD_INIT(linux)
 				     0, N_("Load Linux."));
   cmd_initrd = grub_register_command ("initrd", grub_cmd_initrd,
 				      0, N_("Load initrd."));
-  my_mod = mod;
+  grub_linux_module = mod;
 }
 
 GRUB_MOD_FINI(linux)

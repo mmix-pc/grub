@@ -36,7 +36,6 @@
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
-static grub_dl_t my_mod;
 static int loaded;
 
 static void *kernel_addr;
@@ -331,7 +330,7 @@ grub_linux_unload (void)
 {
   grub_efi_boot_services_t *b = grub_efi_system_table->boot_services;
 
-  grub_dl_unref (my_mod);
+  grub_dl_unref (grub_linux_module);
   loaded = 0;
   if (initrd_start)
     grub_efi_free_pages ((grub_efi_physical_address_t) initrd_start,
@@ -630,23 +629,18 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   struct linux_arch_kernel_header lh;
   grub_err_t err;
 
-  grub_dl_ref (my_mod);
-
   if (grub_is_using_legacy_shim_lock_protocol () == true)
     {
 #if defined(__i386__) || defined(__x86_64__)
       grub_dprintf ("linux", "using legacy shim_lock protocol, falling back to legacy Linux kernel loader\n");
 
-      err = grub_cmd_linux_x86_legacy (cmd, argc, argv);
-
-      if (err == GRUB_ERR_NONE)
-	return GRUB_ERR_NONE;
-      else
-	goto fail;
+      return grub_cmd_linux_x86_legacy (cmd, argc, argv);
 #else
       grub_dprintf ("linux", "using legacy shim_lock protocol on non-x86, only db verifiable kernels will work\n");
 #endif
     }
+
+  grub_dl_ref (grub_linux_module);
 
   if (argc == 0)
     {
@@ -678,6 +672,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
        */
 fallback:
       grub_file_close (file);
+      grub_dl_unref (grub_linux_module);
       return grub_cmd_linux_x86_legacy (cmd, argc, argv);
     }
 #endif
@@ -719,7 +714,7 @@ fail:
 
   if (grub_errno != GRUB_ERR_NONE)
     {
-      grub_dl_unref (my_mod);
+      grub_dl_unref (grub_linux_module);
       loaded = 0;
     }
 
@@ -742,7 +737,7 @@ GRUB_MOD_INIT (linux)
 				     N_("Load Linux."));
   cmd_initrd = grub_register_command ("initrd", grub_cmd_initrd, 0,
 				      N_("Load initrd."));
-  my_mod = mod;
+  grub_linux_module = mod;
 }
 
 GRUB_MOD_FINI (linux)

@@ -1,5 +1,7 @@
 #include <grub/file.h>
 
+extern grub_dl_t grub_linux_module;
+
 struct grub_linux_initrd_component;
 
 struct grub_linux_initrd_context
