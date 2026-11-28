@@ -29,12 +29,15 @@ struct grub_linux_initrd_component
 {
   grub_file_t file;
   char *newc_name;
+  grub_size_t *dirs;
+  grub_size_t ndirs;
   grub_off_t size;
 };
 
 struct dir
 {
-  char *name;
+  const char *name;
+  grub_size_t len;
   struct dir *next;
   struct dir *child;
 };
@@ -115,17 +118,29 @@ free_dir (struct dir *root)
     return;
   free_dir (root->next);
   free_dir (root->child);
-  grub_free (root->name);
   grub_free (root);
 }
 
 static grub_err_t
-insert_dir (const char *name, struct dir **root,
-	    grub_uint8_t *ptr, grub_size_t *size)
+prepare_dirs (struct grub_linux_initrd_component *component, struct dir **root,
+	      grub_size_t *size)
 {
-  struct dir *cur;
+  const char *name = component->newc_name;
   const char *cb, *ce = name;
+  const char *p;
+  grub_size_t capacity = 0;
+  struct dir *cur;
+
   *size = 0;
+  for (p = name; *p; p++)
+    if (*p == '/')
+      capacity++;
+  if (capacity)
+    {
+      component->dirs = grub_calloc (capacity, sizeof (*component->dirs));
+      if (!component->dirs)
+	return grub_errno;
+    }
 
   while (1)
     {
@@ -135,7 +150,7 @@ insert_dir (const char *name, struct dir **root,
 	break;
 
       for (cur = *root; cur; cur = cur->next)
-	if (grub_strlen (cur->name) == (grub_size_t) (ce - cb)
+	if (cur->len == (grub_size_t) (ce - cb)
 	    && grub_memcmp (cur->name, cb, ce - cb) == 0)
 	  break;
       if (!cur)
@@ -151,16 +166,11 @@ insert_dir (const char *name, struct dir **root,
 	  n = grub_zalloc (sizeof (*n));
 	  if (!n)
 	    return grub_errno;
-	  n->name = grub_strndup (cb, ce - cb);
-	  if (!n->name)
-	    {
-	      grub_free (n);
-	      return grub_errno;
-	    }
+	  n->name = cb;
+	  n->len = ce - cb;
 	  n->next = *root;
-	  if (ptr)
-	    ptr = make_header (ptr, name, ce - name + 1, 040777, 0);
 	  *root = n;
+	  component->dirs[component->ndirs++] = ce - name;
 	  cur = n;
 	}
       root = &cur->child;
@@ -207,7 +217,7 @@ grub_initrd_init (int argc, char *argv[],
 		goto fail;
 	      component->newc_name = grub_strndup (ptr, eptr - ptr);
 	      if (!component->newc_name
-		  || insert_dir (component->newc_name, &root, 0, &dir_size))
+		  || prepare_dirs (component, &root, &dir_size))
 		goto fail;
 	      if (grub_add (initrd_ctx->size, header_size, &initrd_ctx->size)
 		  || grub_add (initrd_ctx->size, dir_size, &initrd_ctx->size))
@@ -279,6 +289,7 @@ grub_initrd_close (struct grub_linux_initrd_context *initrd_ctx)
   for (i = 0; i < initrd_ctx->nfiles; i++)
     {
       grub_free (initrd_ctx->components[i].newc_name);
+      grub_free (initrd_ctx->components[i].dirs);
       if (initrd_ctx->components[i].file
 	  && grub_file_close (initrd_ctx->components[i].file) != GRUB_ERR_NONE
 	  && error.grub_errno == GRUB_ERR_NONE)
@@ -298,48 +309,42 @@ grub_initrd_load (struct grub_linux_initrd_context *initrd_ctx,
   grub_uint8_t *ptr = target;
   int i;
   int newc = 0;
-  struct dir *root = 0;
   grub_ssize_t cursize = 0;
   grub_err_t status;
 
   for (i = 0; i < initrd_ctx->nfiles; i++)
     {
+      const struct grub_linux_initrd_component *component = &initrd_ctx->components[i];
+
       grub_memset (ptr, 0, ALIGN_UP_OVERHEAD (cursize, 4));
       ptr += ALIGN_UP_OVERHEAD (cursize, 4);
 
-      if (initrd_ctx->components[i].newc_name)
+      if (component->newc_name)
 	{
-	  grub_size_t dir_size;
+	  grub_size_t j;
 
-	  if (insert_dir (initrd_ctx->components[i].newc_name, &root, ptr,
-			  &dir_size))
-	    {
-	      status = grub_errno;
-	      goto fail;
-	    }
-	  ptr += dir_size;
-	  ptr = make_header (ptr, initrd_ctx->components[i].newc_name,
-			     grub_strlen (initrd_ctx->components[i].newc_name) + 1,
-			     0100777,
-			     initrd_ctx->components[i].size);
+	  for (j = 0; j < component->ndirs; j++)
+	    ptr = make_header (ptr, component->newc_name,
+			       component->dirs[j] + 1, 040777, 0);
+	  ptr = make_header (ptr, component->newc_name,
+			     grub_strlen (component->newc_name) + 1,
+			     0100777, component->size);
 	  newc = 1;
 	}
       else if (newc)
 	{
 	  ptr = make_header (ptr, "TRAILER!!!", sizeof ("TRAILER!!!"),
 			     0, 0);
-	  free_dir (root);
-	  root = 0;
 	  newc = 0;
 	}
 
-      cursize = initrd_ctx->components[i].size;
-      if (grub_file_read (initrd_ctx->components[i].file, ptr, cursize)
+      cursize = component->size;
+      if (grub_file_read (component->file, ptr, cursize)
 	  != cursize)
 	{
 	  if (!grub_errno)
 	    grub_error (GRUB_ERR_FILE_READ_ERROR, N_("premature end of file %s"),
-			initrd_ctx->components[i].file->name);
+			component->file->name);
 	  status = grub_errno;
 	  goto fail;
 	}
@@ -351,12 +356,12 @@ grub_initrd_load (struct grub_linux_initrd_context *initrd_ctx,
        * path we are called from the Linux EFI stub, i.e. after the kernel has
        * been started.
        */
-      status = grub_verify_in_place (initrd_ctx->components[i].file, ptr, cursize);
+      status = grub_verify_in_place (component->file, ptr, cursize);
       if (status != GRUB_ERR_NONE)
 	{
 	  if (grub_errno == GRUB_ERR_NONE)
 	    grub_error (status, N_("in-place verification failed: %s"),
-			initrd_ctx->components[i].file->name);
+			component->file->name);
 	  goto fail;
 	}
 
@@ -368,8 +373,6 @@ grub_initrd_load (struct grub_linux_initrd_context *initrd_ctx,
       ptr += ALIGN_UP_OVERHEAD (cursize, 4);
       ptr = make_header (ptr, "TRAILER!!!", sizeof ("TRAILER!!!"), 0, 0);
     }
-  free_dir (root);
-  root = 0;
   return GRUB_ERR_NONE;
 
  fail:
@@ -383,8 +386,6 @@ grub_initrd_load (struct grub_linux_initrd_context *initrd_ctx,
    * stale once the load is abandoned.
    */
   grub_memset (target, 0, initrd_ctx->size);
-  free_dir (root);
-  root = 0;
   grub_initrd_close (initrd_ctx);
   return status;
 }
