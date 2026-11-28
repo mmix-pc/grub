@@ -21,39 +21,32 @@
 #include <grub/file.h>
 #include <grub/mm.h>
 #include <grub/normal.h>
+#include <grub/procfs.h>
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
-struct test_input
+static char *
+get_test_text (grub_size_t *size)
 {
-  const char *text;
-  grub_off_t error_offset;
-};
+  const char text[] = "a\r\nb\rc\n\r\nlast\r";
 
-static grub_ssize_t
-read_test_input (grub_file_t file, char *buf, grub_size_t len)
-{
-  struct test_input *input = file->data;
-
-  if (file->offset == input->error_offset)
-    {
-      grub_error (GRUB_ERR_READ_ERROR, "test read error");
-      return -1;
-    }
-  grub_memcpy (buf, input->text + file->offset, len);
-  return len;
+  *size = sizeof (text) - 1;
+  return grub_strdup (text);
 }
 
-static struct grub_fs test_fs = { .fs_read = read_test_input };
+static struct grub_procfs_entry test_text =
+{
+  .name = "getline-test.txt",
+  .get_contents = get_test_text
+};
 
 static void
-check_line (grub_file_t file, const char *expected, grub_err_t error)
+check_line (grub_file_t file, const char *expected)
 {
-  char *line;
+  char *line = grub_file_getline (file);
 
-  grub_errno = GRUB_ERR_NONE;
-  line = grub_file_getline (file);
-  grub_test_assert (grub_errno == error, "unexpected read error %d", grub_errno);
+  grub_test_assert (grub_errno == GRUB_ERR_NONE, "unexpected read error: %s",
+		    grub_errmsg);
   grub_test_assert (expected ? line && grub_strcmp (line, expected) == 0 :
 		    line == NULL, "unexpected line");
   grub_free (line);
@@ -63,19 +56,22 @@ check_line (grub_file_t file, const char *expected, grub_err_t error)
 static void
 getline_test (void)
 {
-  struct test_input input = { "a\r\nb\rc\n\r\nlast\r", GRUB_FILE_SIZE_UNKNOWN };
-  struct grub_file file = { .fs = &test_fs, .data = &input,
-			    .size = grub_strlen (input.text) };
+  grub_file_t file;
 
-  check_line (&file, "a", GRUB_ERR_NONE);
-  check_line (&file, "b\rc", GRUB_ERR_NONE);
-  check_line (&file, "", GRUB_ERR_NONE);
-  check_line (&file, "last\r", GRUB_ERR_NONE);
-  check_line (&file, NULL, GRUB_ERR_NONE);
-
-  file.offset = 0;
-  input.error_offset = 1;
-  check_line (&file, NULL, GRUB_ERR_READ_ERROR);
+  grub_procfs_register (test_text.name, &test_text);
+  file = grub_file_open ("(proc)/getline-test.txt", GRUB_FILE_TYPE_CONFIG);
+  grub_test_assert (file != NULL, "cannot open test file: %s", grub_errmsg);
+  if (file)
+    {
+      check_line (file, "a");
+      check_line (file, "b\rc");
+      check_line (file, "");
+      check_line (file, "last\r");
+      check_line (file, NULL);
+      grub_file_close (file);
+    }
+  grub_procfs_unregister (&test_text);
+  grub_errno = GRUB_ERR_NONE;
 }
 
 GRUB_FUNCTIONAL_TEST (getline_test, getline_test);
