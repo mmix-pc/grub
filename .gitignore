@@ -86,6 +86,7 @@ widthspec.bin
 /build-grub-gen-widthspec
 /build-grub-mkfont
 /cdboot_test
+/charset_test
 /cmp_test
 /compile
 /config-util.h

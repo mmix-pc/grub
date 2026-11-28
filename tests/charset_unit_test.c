@@ -1,0 +1,70 @@
+/*
+ *  GRUB  --  GRand Unified Bootloader
+ *  Copyright (C) 2026 Free Software Foundation, Inc.
+ *
+ *  GRUB is free software: you can redistribute it and/or modify it under the
+ *  terms of the GNU General Public License as published by the Free Software
+ *  Foundation, either version 3 of the License, or (at your option) any later
+ *  version.
+ *
+ *  GRUB is distributed in the hope that it will be useful, but WITHOUT ANY
+ *  WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ *  FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more
+ *  details.
+ *
+ *  You should have received a copy of the GNU General Public License along with
+ *  GRUB.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include <grub/charset.h>
+#include <grub/test.h>
+
+static void
+charset_test (void)
+{
+  static const struct
+  {
+    const char *str;
+    int valid;
+  } cases[] =
+    {
+      {"", 1},
+      {"ASCII", 1},
+      {"\xc2\x80", 1},
+      {"\xdf\xbf", 1},
+      {"\xe0\xa0\x80", 1},
+      {"\xed\x9f\xbf", 1},
+      {"\xee\x80\x80", 1},
+      {"\xf0\x90\x80\x80", 1},
+      {"\xf4\x8f\xbf\xbf", 1},
+      {"\x80", 0},
+      {"\xc0\x80", 0},
+      {"\xe0\x9f\xbf", 0},
+      {"\xf0\x8f\xbf\xbf", 0},
+      {"\xed\xa0\x80", 0},
+      {"\xed\xbf\xbf", 0},
+      {"\xf4\x90\x80\x80", 0},
+      {"\xf5\x80\x80\x80", 0},
+      {"\xff", 0},
+      {"\xc2", 0},
+      {"\xe0\xa0", 0},
+      {"\xf0\x90\x80", 0},
+      {"\xc2" "A", 0}
+    };
+  grub_size_t i;
+
+  for (i = 0; i < ARRAY_SIZE (cases); i++)
+    {
+      const grub_uint8_t *str = (const grub_uint8_t *) cases[i].str;
+      grub_size_t len = grub_strlen (cases[i].str);
+
+      grub_test_assert (grub_is_valid_utf8 (str, len) == cases[i].valid,
+			"unexpected bounded validation result for case %" PRIuGRUB_SIZE,
+			i);
+      grub_test_assert (grub_is_valid_utf8 (str, -1) == cases[i].valid,
+			"unexpected string validation result for case %" PRIuGRUB_SIZE,
+			i);
+    }
+}
+
+GRUB_UNIT_TEST ("charset_test", charset_test);

@@ -175,29 +175,6 @@ grub_ucs4_to_utf8_alloc (const grub_uint32_t *src, grub_size_t size)
   return (char *) ret;
 }
 
-int
-grub_is_valid_utf8 (const grub_uint8_t *src, grub_size_t srcsize)
-{
-  int count = 0;
-  grub_uint32_t code = 0;
-
-  while (srcsize)
-    {
-      if (srcsize != (grub_size_t)-1)
-	srcsize--;
-      if (!grub_utf8_process (*src++, &code, &count))
-	return 0;
-      if (count != 0)
-	continue;
-      if (code == 0)
-	return 1;
-      if (code > GRUB_UNICODE_LAST_VALID)
-	return 0;
-    }
-
-  return 1;
-}
-
 grub_ssize_t
 grub_utf8_to_ucs4_alloc (const char *msg, grub_uint32_t **unicode_msg,
 			 grub_uint32_t **last_position)

@@ -71,6 +71,7 @@
     matrix:
       - TYPE: native
         TEST:
+          - charset_test
           - cmp_test
           - cpio_test
           - date_test
