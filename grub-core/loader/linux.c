@@ -106,7 +106,7 @@ static grub_err_t
 insert_dir (const char *name, struct dir **root,
 	    grub_uint8_t *ptr, grub_size_t *size)
 {
-  struct dir *cur, **head = root;
+  struct dir *cur;
   const char *cb, *ce = name;
   *size = 0;
 
@@ -118,8 +118,8 @@ insert_dir (const char *name, struct dir **root,
 	break;
 
       for (cur = *root; cur; cur = cur->next)
-	if (grub_memcmp (cur->name, cb, ce - cb) == 0
-	    && cur->name[ce - cb] == 0)
+	if (grub_strlen (cur->name) == (grub_size_t) (ce - cb)
+	    && grub_memcmp (cur->name, cb, ce - cb) == 0)
 	  break;
       if (!cur)
 	{
@@ -127,7 +127,7 @@ insert_dir (const char *name, struct dir **root,
 	  n = grub_zalloc (sizeof (*n));
 	  if (!n)
 	    return 0;
-	  n->next = *head;
+	  n->next = *root;
 	  n->name = grub_strndup (cb, ce - cb);
 	  if (ptr)
 	    {
@@ -155,10 +155,10 @@ insert_dir (const char *name, struct dir **root,
 	      grub_free (n);
 	      return grub_errno;
 	    }
-	  *head = n;
+	  *root = n;
 	  cur = n;
 	}
-      root = &cur->next;
+      root = &cur->child;
     }
   return GRUB_ERR_NONE;
 }
