@@ -414,6 +414,41 @@ grub_efi_get_memory_map (grub_efi_uintn_t *memory_map_size,
     return -1;
 }
 
+/* Return a complete memory map allocated from the GRUB heap.  */
+grub_efi_memory_descriptor_t *
+grub_efi_get_memory_map_alloc (grub_efi_uintn_t *memory_map_size,
+			       grub_efi_uintn_t *descriptor_size)
+{
+  grub_efi_uintn_t size = grub_efi_find_mmap_size ();
+  grub_efi_memory_descriptor_t *map;
+  int status;
+
+  if (!size)
+    return NULL;
+
+  for (;;)
+    {
+      map = grub_malloc (size);
+      if (!map)
+	return NULL;
+
+      status = grub_efi_get_memory_map (&size, map, NULL, descriptor_size,
+					NULL);
+      if (status > 0)
+	{
+	  *memory_map_size = size;
+	  return map;
+	}
+
+      grub_free (map);
+      if (status < 0)
+	{
+	  grub_error (GRUB_ERR_IO, "cannot get EFI memory map");
+	  return NULL;
+	}
+    }
+}
+
 /* Sort the memory map in place.  */
 static void
 sort_memory_map (grub_efi_memory_descriptor_t *memory_map,
@@ -679,18 +714,9 @@ grub_efi_get_ram_base(grub_addr_t *base_addr)
 {
   grub_efi_memory_descriptor_t *memory_map, *desc;
   grub_efi_uintn_t memory_map_size, desc_size;
-  int ret;
-
-  memory_map_size = grub_efi_find_mmap_size();
-
-  memory_map = grub_malloc (memory_map_size);
-  if (! memory_map)
-    return GRUB_ERR_OUT_OF_MEMORY;
-  ret = grub_efi_get_memory_map (&memory_map_size, memory_map, NULL,
-				 &desc_size, NULL);
-
-  if (ret < 1)
-    return GRUB_ERR_BUG;
+  memory_map = grub_efi_get_memory_map_alloc (&memory_map_size, &desc_size);
+  if (!memory_map)
+    return grub_errno;
 
   for (desc = memory_map, *base_addr = GRUB_EFI_MAX_USABLE_ADDRESS;
        (grub_addr_t) desc < ((grub_addr_t) memory_map + memory_map_size);

@@ -69,6 +69,9 @@ EXPORT_FUNC(grub_efi_get_memory_map) (grub_efi_uintn_t *memory_map_size,
 				      grub_efi_uintn_t *map_key,
 				      grub_efi_uintn_t *descriptor_size,
 				      grub_efi_uint32_t *descriptor_version);
+grub_efi_memory_descriptor_t *
+EXPORT_FUNC(grub_efi_get_memory_map_alloc) (grub_efi_uintn_t *memory_map_size,
+					   grub_efi_uintn_t *descriptor_size);
 void grub_efi_memory_fini (void);
 grub_efi_loaded_image_t *EXPORT_FUNC(grub_efi_get_loaded_image) (grub_efi_handle_t image_handle);
 void EXPORT_FUNC(grub_efi_print_device_path) (grub_efi_device_path_t *dp);

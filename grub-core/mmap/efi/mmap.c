@@ -32,29 +32,12 @@ grub_err_t
 grub_efi_mmap_iterate (grub_memory_hook_t hook, void *hook_data,
 		       int avoid_efi_boot_services)
 {
-  grub_efi_uintn_t mmap_size = 0;
-  grub_efi_memory_descriptor_t *map_buf = 0;
-  grub_efi_uintn_t map_key = 0;
-  grub_efi_uintn_t desc_size = 0;
-  grub_efi_uint32_t desc_version = 0;
-  grub_efi_memory_descriptor_t *desc;
+  grub_efi_uintn_t mmap_size, desc_size;
+  grub_efi_memory_descriptor_t *map_buf, *desc;
 
-  if (grub_efi_get_memory_map (&mmap_size, map_buf,
-			       &map_key, &desc_size,
-			       &desc_version) < 0)
+  map_buf = grub_efi_get_memory_map_alloc (&mmap_size, &desc_size);
+  if (!map_buf)
     return grub_errno;
-
-  map_buf = grub_malloc (mmap_size);
-  if (! map_buf)
-    return grub_errno;
-
-  if (grub_efi_get_memory_map (&mmap_size, map_buf,
-			       &map_key, &desc_size,
-			       &desc_version) <= 0)
-    {
-      grub_free (map_buf);
-      return grub_errno;
-    }
 
   for (desc = map_buf;
        desc < NEXT_MEMORY_DESCRIPTOR (map_buf, mmap_size);
@@ -132,6 +115,7 @@ grub_efi_mmap_iterate (grub_memory_hook_t hook, void *hook_data,
 	}
     }
 
+  grub_free (map_buf);
   return GRUB_ERR_NONE;
 }
 
