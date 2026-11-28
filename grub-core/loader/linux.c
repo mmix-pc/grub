@@ -299,19 +299,28 @@ grub_get_initrd_size (struct grub_linux_initrd_context *initrd_ctx)
   return initrd_ctx->size;
 }
 
-void
+grub_err_t
 grub_initrd_close (struct grub_linux_initrd_context *initrd_ctx)
 {
+  struct grub_error_saved error;
   int i;
+
   if (!initrd_ctx->components)
-    return;
+    return grub_errno;
+
+  grub_error_save (&error);
   for (i = 0; i < initrd_ctx->nfiles; i++)
     {
       grub_free (initrd_ctx->components[i].newc_name);
-      grub_file_close (initrd_ctx->components[i].file);
+      if (grub_file_close (initrd_ctx->components[i].file) != GRUB_ERR_NONE
+	  && error.grub_errno == GRUB_ERR_NONE)
+	grub_error_save (&error);
+      grub_errno = GRUB_ERR_NONE;
     }
   grub_free (initrd_ctx->components);
-  initrd_ctx->components = 0;
+  initrd_ctx->components = NULL;
+  grub_error_load (&error);
+  return grub_errno;
 }
 
 grub_err_t
