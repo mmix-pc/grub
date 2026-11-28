@@ -39,15 +39,9 @@ grub_cmd_lsefimmap (grub_command_t cmd __attribute__ ((unused)),
   grub_efi_memory_descriptor_t *desc;
   grub_efi_uintn_t desc_size;
 
-  map_size = 0;
-  if (grub_efi_get_memory_map (&map_size, NULL, NULL, &desc_size, 0) < 0)
-    return 0;
-
-  memory_map = grub_malloc (map_size);
+  memory_map = grub_efi_get_memory_map_alloc (&map_size, &desc_size);
   if (memory_map == NULL)
     return grub_errno;
-  if (grub_efi_get_memory_map (&map_size, memory_map, NULL, &desc_size, 0) <= 0)
-    goto fail;
 
   grub_printf
     ("Type      Physical start  - end             #Pages   "
@@ -141,7 +135,6 @@ grub_cmd_lsefimmap (grub_command_t cmd __attribute__ ((unused)),
       grub_printf ("\n");
     }
 
- fail:
   grub_free (memory_map);
   return 0;
 }
