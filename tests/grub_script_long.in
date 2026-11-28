@@ -14,3 +14,14 @@ menuentry test {
   echo "$word"
 }
 EOF
+
+# An unfinished recorded block must report end of input, not an allocation
+# error.
+if output=$(LC_ALL=C @builddir@/grub-script-check 2>&1 <<EOF
+menuentry test {
+  echo '$word'
+EOF
+); then
+    exit 1
+fi
+printf '%s\n' "$output" | grep 'unexpected end of file'

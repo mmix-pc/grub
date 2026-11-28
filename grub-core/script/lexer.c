@@ -145,22 +145,29 @@ grub_script_lexer_yywrap (struct grub_parser_param *parserstate,
   if (! lexerstate->refs && ! lexerstate->prefix && ! input)
     return 1;
 
-  if (! lexerstate->getline && ! input)
+  if (input)
     {
-      grub_script_yyerror (parserstate, N_("unexpected end of file"));
-      return 1;
+      line = grub_strdup (input);
+      if (!line)
+	{
+	  grub_script_yyerror (parserstate, 0);
+	  return 1;
+	}
     }
-
-  line = 0;
-  if (! input)
-    lexerstate->getline (&line, 1, lexerstate->getline_data);
   else
-    line = grub_strdup (input);
-
-  if (! line)
     {
-      grub_script_yyerror (parserstate, N_("out of memory"));
-      return 1;
+      if (lexerstate->getline
+	  && lexerstate->getline (&line, 1, lexerstate->getline_data))
+	{
+	  grub_free (line);
+	  grub_script_yyerror (parserstate, 0);
+	  return 1;
+	}
+      if (!line)
+	{
+	  grub_script_yyerror (parserstate, N_("unexpected end of file"));
+	  return 1;
+	}
     }
 
   len = grub_strlen (line);
@@ -214,6 +221,7 @@ grub_script_lexer_yywrap (struct grub_parser_param *parserstate,
       if (! p)
 	{
 	  grub_free (line);
+	  grub_script_yyerror (parserstate, 0);
 	  return 1;
 	}
       grub_strcpy (p, lexerstate->prefix);
