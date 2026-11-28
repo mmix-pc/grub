@@ -9,4 +9,8 @@ echo '$word'
 echo "$word"
 echo '$word
 #$word'
+menuentry test {
+  echo '$word'
+  echo "$word"
+}
 EOF

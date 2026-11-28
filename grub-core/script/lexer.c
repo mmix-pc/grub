@@ -42,7 +42,7 @@ grub_script_lexer_deref (struct grub_lexer_param *state)
 }
 
 /* Start recording all characters passing through the lexer.  */
-unsigned
+grub_size_t
 grub_script_lexer_record_start (struct grub_parser_param *parser)
 {
   struct grub_lexer_param *lexer = parser->lexerstate;
@@ -63,9 +63,9 @@ grub_script_lexer_record_start (struct grub_parser_param *parser)
 }
 
 char *
-grub_script_lexer_record_stop (struct grub_parser_param *parser, unsigned offset)
+grub_script_lexer_record_stop (struct grub_parser_param *parser, grub_size_t offset)
 {
-  int count;
+  grub_size_t count;
   char *result;
   struct grub_lexer_param *lexer = parser->lexerstate;
 
@@ -79,7 +79,7 @@ grub_script_lexer_record_stop (struct grub_parser_param *parser, unsigned offset
   count = lexer->recordpos - offset;
   result = grub_script_malloc (parser, count + 1);
   if (result) {
-    grub_strncpy (result, lexer->recording + offset, count);
+    grub_memcpy (result, lexer->recording + offset, count);
     result[count] = '\0';
   }
 
@@ -97,36 +97,38 @@ grub_script_lexer_record_stop (struct grub_parser_param *parser, unsigned offset
 void
 grub_script_lexer_record (struct grub_parser_param *parser, char *str)
 {
-  int len;
-  char *old;
+  grub_size_t len, end, required;
   struct grub_lexer_param *lexer = parser->lexerstate;
 
   if (!lexer->record || !lexer->recording)
     return;
 
   len = grub_strlen (str);
-  if (lexer->recordpos + len + 1 > lexer->recordlen)
+  if (grub_add (lexer->recordpos, len, &end) || grub_add (end, 1, &required))
     {
-      old = lexer->recording;
-      if (lexer->recordlen < len)
-	lexer->recordlen = len;
+      grub_script_yyerror (parser, N_("overflow is detected"));
+      return;
+    }
 
-      if (grub_mul (lexer->recordlen, 2, &lexer->recordlen))
-	goto fail;
+  if (required > lexer->recordlen)
+    {
+      grub_size_t size;
+      char *recording;
 
-      lexer->recording = grub_realloc (lexer->recording, lexer->recordlen);
-      if (!lexer->recording)
+      if (grub_mul (lexer->recordlen, 2, &size) || size < required)
+	size = required;
+      recording = grub_realloc (lexer->recording, size);
+      if (!recording)
 	{
- fail:
-	  grub_free (old);
-	  lexer->recordpos = 0;
-	  lexer->recordlen = 0;
 	  grub_script_yyerror (parser, 0);
 	  return;
 	}
+      lexer->recording = recording;
+      lexer->recordlen = size;
     }
-  grub_strcpy (lexer->recording + lexer->recordpos, str);
-  lexer->recordpos += len;
+
+  grub_memcpy (lexer->recording + lexer->recordpos, str, len + 1);
+  lexer->recordpos = end;
 }
 
 /* Read next line of input if necessary, and set yyscanner buffers.  */
@@ -200,9 +202,15 @@ grub_script_lexer_yywrap (struct grub_parser_param *parserstate,
   /* Prepend any left over unput-text.  */
   if (lexerstate->prefix)
     {
-      int plen = grub_strlen (lexerstate->prefix);
+      grub_size_t plen = grub_strlen (lexerstate->prefix);
 
-      p = grub_malloc (len + plen + 1);
+      if (grub_add (len, plen, &sz) || grub_add (sz, 1, &sz))
+	{
+	  grub_free (line);
+	  grub_script_yyerror (parserstate, N_("overflow is detected"));
+	  return 1;
+	}
+      p = grub_malloc (sz);
       if (! p)
 	{
 	  grub_free (line);

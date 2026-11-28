@@ -53,6 +53,8 @@
 #define RECORD                                  \
   do {                                          \
     grub_script_lexer_record (yyextra, yytext); \
+    if (yyextra->err)                           \
+      return GRUB_PARSER_TOKEN_BAD;              \
   } while (0)
 
 #define ARG(t)                        \
