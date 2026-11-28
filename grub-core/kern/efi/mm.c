@@ -472,11 +472,11 @@ filter_memory_map (grub_efi_memory_descriptor_t *memory_map,
 	  grub_memcpy (filtered_desc, desc, desc_size);
 
 	  /* Avoid less than 1MB, because some loaders seem to be confused.  */
-	  if (desc->physical_start < 0x100000)
+	  if (filtered_desc->physical_start < 0x100000)
 	    {
-	      desc->num_pages -= BYTES_TO_PAGES (0x100000
-						 - desc->physical_start);
-	      desc->physical_start = 0x100000;
+	      filtered_desc->num_pages -= BYTES_TO_PAGES (0x100000
+						 - filtered_desc->physical_start);
+	      filtered_desc->physical_start = 0x100000;
 	    }
 
 #if 1
