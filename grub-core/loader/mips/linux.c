@@ -28,6 +28,7 @@
 #include <grub/memory.h>
 #include <grub/i18n.h>
 #include <grub/lib/cmdline.h>
+#include <grub/safemath.h>
 #include <grub/linux.h>
 
 GRUB_MOD_LICENSE ("GPLv3+");
@@ -223,7 +224,9 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   grub_elf_t elf = 0;
   int size;
   void *extra = NULL;
-#ifndef GRUB_MACHINE_MIPS_QEMU_MIPS
+#ifdef GRUB_MACHINE_MIPS_QEMU_MIPS
+  grub_size_t cmdline_size, alloc_size;
+#else
   int i;
   grub_uint32_t *linux_argv;
   char *linux_args;
@@ -304,17 +307,22 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 
 #ifdef GRUB_MACHINE_MIPS_QEMU_MIPS
   /* Create kernel command line.  */
-  size = grub_loader_cmdline_size(argc, argv);
-  params = grub_malloc (size + sizeof (LINUX_IMAGE));
-  if (! params)
+  cmdline_size = grub_loader_cmdline_size (argc, argv);
+  if (cmdline_size == 0)
+    goto fail;
+  if (grub_add (cmdline_size, sizeof (LINUX_IMAGE) - 1, &alloc_size))
     {
-      grub_linux_unload ();
-      return grub_errno;
+      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("command line is too long"));
+      goto fail;
     }
+  params = grub_malloc (alloc_size);
+  if (!params)
+    goto fail;
 
   grub_memcpy (params, LINUX_IMAGE, sizeof (LINUX_IMAGE));
-  grub_create_loader_cmdline (argc, argv, params + sizeof (LINUX_IMAGE) - 1,
-			      size, GRUB_VERIFY_KERNEL_CMDLINE);
+  if (grub_create_loader_cmdline (argc, argv, params + sizeof (LINUX_IMAGE) - 1,
+				  cmdline_size, GRUB_VERIFY_KERNEL_CMDLINE))
+    goto fail;
 #else
   linux_argv = extra;
   argv_off = (grub_uint8_t *) linux_argv - (grub_uint8_t *) playground;
@@ -413,6 +421,14 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   grub_dl_ref (my_mod);
 
   return GRUB_ERR_NONE;
+
+#ifdef GRUB_MACHINE_MIPS_QEMU_MIPS
+ fail:
+  grub_free (params);
+  params = NULL;
+  grub_relocator_unload (relocator);
+  return grub_errno;
+#endif
 }
 
 static grub_err_t

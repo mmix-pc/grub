@@ -910,6 +910,8 @@ grub_cmd_module (grub_command_t cmd __attribute__ ((unused)),
   size = grub_file_size (file);
 
   cmdline_len = grub_loader_cmdline_size (argc - 1, argv + 1);
+  if (cmdline_len == 0)
+    goto fail;
 
   err = grub_relocator_alloc_chunk_addr (xen_state.relocator, &ch,
 					 xen_state.max_addr, cmdline_len);

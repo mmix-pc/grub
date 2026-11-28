@@ -28,6 +28,7 @@
 #include <grub/i18n.h>
 #include <grub/memory.h>
 #include <grub/lib/cmdline.h>
+#include <grub/safemath.h>
 #include <grub/linux.h>
 
 GRUB_MOD_LICENSE ("GPLv3+");
@@ -296,7 +297,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 {
   grub_file_t file = 0;
   grub_elf_t elf = 0;
-  int size;
+  grub_size_t size, alloc_size;
 
   grub_dl_ref (my_mod);
 
@@ -332,9 +333,15 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
       goto out;
     }
 
-  size = grub_loader_cmdline_size(argc, argv);
-
-  linux_args = grub_malloc (size + sizeof (LINUX_IMAGE));
+  size = grub_loader_cmdline_size (argc, argv);
+  if (size == 0)
+    goto out;
+  if (grub_add (size, sizeof (LINUX_IMAGE) - 1, &alloc_size))
+    {
+      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("command line is too long"));
+      goto out;
+    }
+  linux_args = grub_malloc (alloc_size);
   if (! linux_args)
     goto out;
 

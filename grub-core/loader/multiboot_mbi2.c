@@ -1033,11 +1033,16 @@ grub_multiboot2_free_mbi (void)
 grub_err_t
 grub_multiboot2_init_mbi (int argc, char *argv[])
 {
-  grub_ssize_t len = 0;
+  grub_size_t len;
 
   grub_multiboot2_free_mbi ();
 
   len = grub_loader_cmdline_size (argc, argv);
+  if (len == 0)
+    return grub_errno;
+  if (len > GRUB_UINT_MAX - sizeof (struct multiboot_tag_string)
+      - (MULTIBOOT_TAG_ALIGN - 1))
+    return grub_error (GRUB_ERR_OUT_OF_RANGE, N_("command line is too long"));
 
   cmdline = grub_malloc (len);
   if (! cmdline)
@@ -1053,16 +1058,20 @@ grub_multiboot2_add_module (grub_addr_t start, grub_size_t size,
 			   int argc, char *argv[])
 {
   struct module *newmod;
-  grub_size_t len = 0;
+  grub_size_t len;
   grub_err_t err;
+
+  len = grub_loader_cmdline_size (argc, argv);
+  if (len == 0)
+    return grub_errno;
+  if (len > GRUB_INT_MAX)
+    return grub_error (GRUB_ERR_OUT_OF_RANGE, N_("command line is too long"));
 
   newmod = grub_malloc (sizeof (*newmod));
   if (!newmod)
     return grub_errno;
   newmod->start = start;
   newmod->size = size;
-
-  len = grub_loader_cmdline_size (argc, argv);
 
   newmod->cmdline = grub_malloc (len);
   if (! newmod->cmdline)

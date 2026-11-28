@@ -32,6 +32,7 @@
 #include <grub/efi/sb.h>
 #include <grub/i18n.h>
 #include <grub/lib/cmdline.h>
+#include <grub/safemath.h>
 #include <grub/verify.h>
 
 GRUB_MOD_LICENSE ("GPLv3+");
@@ -43,7 +44,6 @@ static void *kernel_addr;
 static grub_uint64_t kernel_size;
 
 static char *linux_args;
-static grub_uint32_t cmdline_size;
 
 static grub_addr_t initrd_start;
 static grub_addr_t initrd_end;
@@ -524,15 +524,22 @@ grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)),
 static grub_err_t
 grub_build_default_cmdline (int argc, char *argv[])
 {
-  cmdline_size = grub_loader_cmdline_size (argc, argv) + sizeof (LINUX_IMAGE);
-  linux_args = grub_malloc (cmdline_size);
+  grub_size_t size, alloc_size;
+
+  size = grub_loader_cmdline_size (argc, argv);
+  if (size == 0)
+    return grub_errno;
+  if (grub_add (size, sizeof (LINUX_IMAGE) - 1, &alloc_size))
+    return grub_error (GRUB_ERR_OUT_OF_RANGE, N_("command line is too long"));
+
+  linux_args = grub_malloc (alloc_size);
   if (linux_args == NULL)
       return grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
 
   grub_memcpy (linux_args, LINUX_IMAGE, sizeof (LINUX_IMAGE));
 
   return grub_create_loader_cmdline (argc, argv, linux_args + sizeof (LINUX_IMAGE) - 1,
-                                     cmdline_size, GRUB_VERIFY_KERNEL_CMDLINE);
+                                     size, GRUB_VERIFY_KERNEL_CMDLINE);
 }
 
 #if !defined(__i386__) && !defined(__x86_64__)
@@ -573,7 +580,7 @@ grub_get_fdt_bootargs (char **bootargs)
 static grub_err_t
 grub_build_linux_cmdline (int argc, char *argv[])
 {
-  grub_size_t dt_len, img_len;
+  grub_size_t dt_len, img_len, cmdline_size;
   char *dt_bootargs;
   grub_err_t err;
 
@@ -594,7 +601,12 @@ grub_build_linux_cmdline (int argc, char *argv[])
   dt_len = grub_strlen (dt_bootargs);
   img_len = grub_strlen (argv[0]);
 
-  cmdline_size = sizeof (LINUX_IMAGE) + dt_len + 1 + img_len;
+  if (grub_add (dt_len, img_len, &cmdline_size) ||
+      grub_add (cmdline_size, sizeof (LINUX_IMAGE) + 1, &cmdline_size))
+    {
+      grub_free (dt_bootargs);
+      return grub_error (GRUB_ERR_OUT_OF_RANGE, N_("command line is too long"));
+    }
 
   linux_args = grub_malloc (cmdline_size);
   if (linux_args == NULL)

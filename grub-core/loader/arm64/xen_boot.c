@@ -379,7 +379,16 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
 
   if (argc > 1)
     {
-      binary->cmdline_size = grub_loader_cmdline_size (argc - 1, argv + 1);
+      grub_size_t size = grub_loader_cmdline_size (argc - 1, argv + 1);
+
+      if (size == 0)
+	return;
+      if (size > GRUB_INT_MAX)
+	{
+	  grub_error (GRUB_ERR_OUT_OF_RANGE, N_("command line is too long"));
+	  return;
+	}
+      binary->cmdline_size = size;
       binary->cmdline = grub_zalloc (binary->cmdline_size);
       if (!binary->cmdline)
 	{

@@ -89,6 +89,8 @@ loader_cmdline_test (void)
   char *quoted[] = { (char *) "a b", (char *) "c" };
   char *trailing_empty[] = { (char *) "a", (char *) "" };
   char *two_empty[] = { (char *) "", (char *) "" };
+  char *mixed[] = { (char *) "", (char *) " a  b ", (char *) "c", (char *) "" };
+  char *tab[] = { (char *) "a\tb" };
 
   grub_verifier_register (&verifier);
   check_cmdline (0, NULL, "");
@@ -98,6 +100,8 @@ loader_cmdline_test (void)
   check_cmdline (2, quoted, "\"a b\" c");
   check_cmdline (2, trailing_empty, "a ");
   check_cmdline (2, two_empty, " ");
+  check_cmdline (4, mixed, " \" a  b \" c ");
+  check_cmdline (1, tab, "a\tb");
   grub_verifier_unregister (&verifier);
 }
 
