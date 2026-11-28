@@ -122,6 +122,11 @@ linux_initrd_test (void)
 			"initrd extends beyond its calculated size");
     }
   grub_free (buf);
+  grub_error (GRUB_ERR_TEST_FAILURE, "initrd preparation error");
+  err = grub_initrd_close (&ctx);
+  grub_test_assert (err == GRUB_ERR_TEST_FAILURE,
+		    "closing the initrd lost the pending error");
+  grub_errno = GRUB_ERR_NONE;
 
  out:
   grub_initrd_close (&ctx);
