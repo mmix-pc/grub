@@ -69,6 +69,8 @@ grub_functional_all_tests (grub_extcmd_context_t ctxt __attribute__ ((unused)),
   grub_dl_load ("gfxterm_menu");
   grub_dl_load ("setjmp_test");
   grub_dl_load ("cmdline_cat_test");
+  if (!grub_dl_load ("linux_initrd_test"))
+    return grub_errno;
   grub_dl_load ("div_test");
   grub_dl_load ("xnu_uuid_test");
   grub_dl_load ("pbkdf2_test");

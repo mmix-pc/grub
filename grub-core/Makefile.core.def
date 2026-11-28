@@ -2286,6 +2286,11 @@ module = {
 };
 
 module = {
+  name = linux_initrd_test;
+  common = tests/linux_initrd_test.c;
+};
+
+module = {
   name = strtoull_test;
   common = tests/strtoull_test.c;
 };
