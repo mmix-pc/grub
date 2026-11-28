@@ -169,7 +169,11 @@ grub_utf8_to_utf16 (grub_uint16_t *dest, grub_size_t destsize,
 	  count = 0;
 	  /* Character c may be valid, don't eat it.  */
 	  if (was_count)
-	    src--;
+	    {
+	      src--;
+	      if (srcsize != (grub_size_t) -1)
+		srcsize++;
+	    }
 	}
       if (count != 0)
 	continue;

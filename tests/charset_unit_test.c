@@ -20,7 +20,7 @@
 #include <grub/test.h>
 
 static void
-charset_test (void)
+charset_validation_test (void)
 {
   static const struct
   {
@@ -65,6 +65,39 @@ charset_test (void)
 			"unexpected string validation result for case %" PRIuGRUB_SIZE,
 			i);
     }
+}
+
+static void
+utf8_to_utf16_test (void)
+{
+  const grub_uint8_t invalid[] = { 0xc2, 'A' };
+  const grub_uint8_t valid[] = { 'A', 0xc2, 0xa3, 0xf0, 0x9f, 0x98, 0x80 };
+  const grub_uint16_t expected[] = { 'A', 0x00a3, 0xd83d, 0xde00 };
+  grub_uint16_t dest[ARRAY_SIZE (valid)];
+  const grub_uint8_t *end;
+  grub_size_t len;
+
+  len = grub_utf8_to_utf16 (dest, ARRAY_SIZE (dest), invalid,
+			    sizeof (invalid), &end);
+  grub_test_assert (len == 2 && dest[0] == '?' && dest[1] == 'A',
+		    "valid byte after an incomplete sequence was lost");
+  grub_test_assert (end == invalid + sizeof (invalid),
+		    "incorrect end of bounded UTF-8 input");
+
+  len = grub_utf8_to_utf16 (dest, ARRAY_SIZE (dest), valid,
+			    sizeof (valid), &end);
+  grub_test_assert (len == ARRAY_SIZE (expected)
+		    && grub_memcmp (dest, expected, sizeof (expected)) == 0,
+		    "incorrect UTF-16 conversion");
+  grub_test_assert (end == valid + sizeof (valid),
+		    "incorrect end of valid UTF-8 input");
+}
+
+static void
+charset_test (void)
+{
+  charset_validation_test ();
+  utf8_to_utf16_test ();
 }
 
 GRUB_UNIT_TEST ("charset_test", charset_test);
