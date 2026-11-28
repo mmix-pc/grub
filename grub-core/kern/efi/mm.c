@@ -18,6 +18,7 @@
  */
 
 #include <grub/misc.h>
+#include <grub/safemath.h>
 #include <grub/mm.h>
 #include <grub/safemath.h>
 #include <grub/efi/api.h>
@@ -343,7 +344,13 @@ grub_efi_find_mmap_size (void)
    * Add an extra page, since UEFI can alter the memory map itself on
    * callbacks or explicit calls, including console output.
    */
-  return ALIGN_UP (mmap_size + GRUB_EFI_PAGE_SIZE, GRUB_EFI_PAGE_SIZE);
+  if (grub_add (mmap_size, GRUB_EFI_PAGE_SIZE, &mmap_size)
+      || ALIGN_UP_OVF (mmap_size, GRUB_EFI_PAGE_SIZE, &mmap_size))
+    {
+      grub_error (GRUB_ERR_OUT_OF_RANGE, "EFI memory map is too large");
+      return 0;
+    }
+  return mmap_size;
 }
 
 /* Get the memory map as defined in the EFI spec. Return 1 if successful,
@@ -401,6 +408,7 @@ grub_efi_get_memory_map (grub_efi_uintn_t *memory_map_size,
   if (! descriptor_size)
     descriptor_size = &size;
 
+  *descriptor_size = 0;
   b = grub_efi_system_table->boot_services;
   status = b->get_memory_map (memory_map_size, memory_map, map_key,
 			      descriptor_size, descriptor_version);
@@ -428,20 +436,23 @@ grub_efi_get_memory_map_alloc (grub_efi_uintn_t *memory_map_size,
 
   for (;;)
     {
-      map = grub_malloc (size);
+      grub_efi_uintn_t capacity = size, stride;
+
+      map = grub_malloc (capacity);
       if (!map)
 	return NULL;
 
-      status = grub_efi_get_memory_map (&size, map, NULL, descriptor_size,
-					NULL);
-      if (status > 0)
+      status = grub_efi_get_memory_map (&size, map, NULL, &stride, NULL);
+      if (status > 0 && size <= capacity && stride >= sizeof (*map)
+	  && size % stride == 0)
 	{
 	  *memory_map_size = size;
+	  *descriptor_size = stride;
 	  return map;
 	}
 
       grub_free (map);
-      if (status < 0)
+      if (status != 0 || size <= capacity)
 	{
 	  grub_error (GRUB_ERR_IO, "cannot get EFI memory map");
 	  return NULL;
