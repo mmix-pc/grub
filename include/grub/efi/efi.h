@@ -82,6 +82,16 @@ grub_efi_device_path_t *
 EXPORT_FUNC(grub_efi_find_last_device_path) (const grub_efi_device_path_t *dp);
 grub_efi_device_path_t *
 EXPORT_FUNC(grub_efi_duplicate_device_path) (const grub_efi_device_path_t *dp);
+/* The hook must not allocate memory or call firmware services.  It is called
+   for every candidate final memory map, including retries.  */
+typedef grub_err_t (*grub_efi_memory_map_hook_t) (
+    const grub_efi_memory_descriptor_t *map, grub_efi_uintn_t size,
+    grub_efi_uintn_t desc_size, void *data);
+
+grub_err_t EXPORT_FUNC (grub_efi_finish_boot_services_with_hook) (
+    grub_efi_uintn_t *outbuf_size, void *outbuf, grub_efi_uintn_t *map_key,
+    grub_efi_uintn_t *efi_desc_size, grub_efi_uint32_t *efi_desc_version,
+    grub_efi_memory_map_hook_t hook, void *hook_data);
 grub_err_t EXPORT_FUNC (grub_efi_finish_boot_services) (grub_efi_uintn_t *outbuf_size, void *outbuf,
 							grub_efi_uintn_t *map_key,
 							grub_efi_uintn_t *efi_desc_size,
