@@ -94,6 +94,22 @@ utf8_to_utf16_test (void)
 }
 
 static void
+utf8_to_ucs4_test (void)
+{
+  const grub_uint8_t invalid[] = { 0xc2, 'A' };
+  grub_uint32_t dest[ARRAY_SIZE (invalid)];
+  const grub_uint8_t *end;
+  grub_size_t len;
+
+  len = grub_utf8_to_ucs4 (dest, ARRAY_SIZE (dest), invalid,
+			   sizeof (invalid), &end);
+  grub_test_assert (len == 2 && dest[0] == '?' && dest[1] == 'A',
+		    "valid byte after an incomplete sequence was lost");
+  grub_test_assert (end == invalid + sizeof (invalid),
+		    "incorrect end of bounded UTF-8 input");
+}
+
+static void
 utf8_scalar_test (void)
 {
   static const grub_uint8_t surrogate[] = { 0xed, 0xa0, 0x80 };
@@ -120,6 +136,7 @@ charset_test (void)
 {
   charset_validation_test ();
   utf8_to_utf16_test ();
+  utf8_to_ucs4_test ();
   utf8_scalar_test ();
 }
 
