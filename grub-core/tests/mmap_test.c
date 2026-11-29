@@ -65,6 +65,15 @@ stop_region (grub_uint64_t addr __attribute__ ((unused)),
   return 1;
 }
 
+static int
+fail_region (grub_uint64_t addr, grub_uint64_t size,
+	     grub_memory_type_t type, void *data)
+{
+  stop_region (addr, size, type, data);
+  grub_error (GRUB_ERR_BAD_ARGUMENT, "memory map test callback");
+  return 1;
+}
+
 static void
 mmap_test (void)
 {
@@ -83,7 +92,22 @@ mmap_test (void)
 #endif
   err = grub_mmap_iterate (stop_region, &count);
   grub_test_assert (!err && count == 1, "memory map hook did not stop");
+  count = 0;
+  err = grub_mmap_iterate (fail_region, &count);
+  grub_test_assert (err == GRUB_ERR_BAD_ARGUMENT && count == 1,
+		    "memory map hook error was not propagated");
   grub_errno = GRUB_ERR_NONE;
+
+#ifdef GRUB_MACHINE_EFI
+  count = 0;
+  err = grub_efi_mmap_iterate (stop_region, &count, 0);
+  grub_test_assert (!err && count == 1, "EFI memory map hook did not stop");
+  count = 0;
+  err = grub_efi_mmap_iterate (fail_region, &count, 0);
+  grub_test_assert (err == GRUB_ERR_BAD_ARGUMENT && count == 1,
+		    "EFI memory map hook error was not propagated");
+  grub_errno = GRUB_ERR_NONE;
+#endif
 }
 
 GRUB_FUNCTIONAL_TEST (mmap_test, mmap_test);

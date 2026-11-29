@@ -261,7 +261,10 @@ grub_mmap_iterate (grub_memory_hook_t hook, void *hook_data)
 	  && lasttype != GRUB_MEMORY_HOLE
 	  && hook (lastaddr, ctx.scanline_events[i].pos - lastaddr, lasttype,
 		   hook_data))
-	break;
+	{
+	  err = grub_errno;
+	  break;
+	}
 
       /* Update last values if necessary. */
       if (curtype == -1 || curtype != lasttype)
