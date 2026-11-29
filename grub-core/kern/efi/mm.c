@@ -272,7 +272,9 @@ grub_efi_finish_boot_services_with_hook (grub_efi_uintn_t *outbuf_size,
 {
   grub_efi_boot_services_t *b = grub_efi_system_table->boot_services;
   grub_efi_status_t status;
-  grub_efi_uintn_t capacity;
+  grub_efi_memory_descriptor_t *map;
+  grub_efi_uintn_t capacity, size, key, desc_size;
+  grub_efi_uint32_t desc_version;
   grub_err_t err;
   bool attempted = false;
 
@@ -284,15 +286,14 @@ grub_efi_finish_boot_services_with_hook (grub_efi_uintn_t *outbuf_size,
 			   apple, sizeof (apple)) == 0);
 #endif
 
-  finish_mmap_buf = get_memory_map_alloc (&finish_mmap_size, &finish_desc_size,
-					  &finish_key, &finish_desc_version,
-					  &capacity);
-  if (!finish_mmap_buf)
+  map = get_memory_map_alloc (&size, &desc_size, &key, &desc_version,
+			      &capacity);
+  if (!map)
     return grub_errno;
 
   for (;;)
     {
-      if (outbuf && *outbuf_size < finish_mmap_size)
+      if (outbuf && *outbuf_size < size)
 	{
 	  if (attempted)
 	    reset_after_failed_exit ();
@@ -302,8 +303,7 @@ grub_efi_finish_boot_services_with_hook (grub_efi_uintn_t *outbuf_size,
 
       if (hook)
 	{
-	  err = hook (finish_mmap_buf, finish_mmap_size, finish_desc_size,
-		      hook_data);
+	  err = hook (map, size, desc_size, hook_data);
 	  if (err)
 	    {
 	      if (attempted)
@@ -313,30 +313,34 @@ grub_efi_finish_boot_services_with_hook (grub_efi_uintn_t *outbuf_size,
 	    }
 	}
 
-      status = b->exit_boot_services (grub_efi_image_handle, finish_key);
+      status = b->exit_boot_services (grub_efi_image_handle, key);
       if (status == GRUB_EFI_SUCCESS)
 	break;
       if (status != GRUB_EFI_INVALID_PARAMETER || attempted)
 	reset_after_failed_exit ();
 
       attempted = true;
-      finish_mmap_size = capacity;
-      if (grub_efi_get_memory_map (&finish_mmap_size, finish_mmap_buf,
-				   &finish_key, &finish_desc_size,
-				   &finish_desc_version) != 1)
+      size = capacity;
+      if (grub_efi_get_memory_map (&size, map, &key, &desc_size,
+				   &desc_version) != 1)
 	reset_after_failed_exit ();
     }
+  finish_mmap_buf = map;
+  finish_mmap_size = size;
+  finish_key = key;
+  finish_desc_size = desc_size;
+  finish_desc_version = desc_version;
   grub_efi_is_finished = 1;
   if (outbuf_size)
-    *outbuf_size = finish_mmap_size;
+    *outbuf_size = size;
   if (outbuf)
-    grub_memcpy (outbuf, finish_mmap_buf, finish_mmap_size);
+    grub_memcpy (outbuf, map, size);
   if (map_key)
-    *map_key = finish_key;
+    *map_key = key;
   if (efi_desc_size)
-    *efi_desc_size = finish_desc_size;
+    *efi_desc_size = desc_size;
   if (efi_desc_version)
-    *efi_desc_version = finish_desc_version;
+    *efi_desc_version = desc_version;
 
   /*
    * We cannot request new memory regions from the EFI Boot Services anymore.
@@ -352,8 +356,7 @@ grub_efi_finish_boot_services_with_hook (grub_efi_uintn_t *outbuf_size,
   return GRUB_ERR_NONE;
 
  fail:
-  grub_free (finish_mmap_buf);
-  finish_mmap_buf = NULL;
+  grub_free (map);
   return err;
 }
 
