@@ -94,10 +94,33 @@ utf8_to_utf16_test (void)
 }
 
 static void
+utf8_scalar_test (void)
+{
+  static const grub_uint8_t surrogate[] = { 0xed, 0xa0, 0x80 };
+  static const grub_uint8_t out_of_range[] = { 0xf4, 0x90, 0x80, 0x80 };
+  grub_uint16_t utf16[ARRAY_SIZE (out_of_range)];
+  grub_uint32_t ucs4[ARRAY_SIZE (out_of_range)];
+  grub_size_t len, i;
+
+  len = grub_utf8_to_utf16 (utf16, ARRAY_SIZE (utf16), surrogate,
+			    sizeof (surrogate), NULL);
+  grub_test_assert (len != 0, "missing replacement for surrogate");
+  for (i = 0; i < len; i++)
+    grub_test_assert (utf16[i] == '?', "surrogate decoded as UTF-16");
+
+  len = grub_utf8_to_ucs4 (ucs4, ARRAY_SIZE (ucs4), out_of_range,
+			   sizeof (out_of_range), NULL);
+  grub_test_assert (len != 0, "missing replacement for invalid scalar");
+  for (i = 0; i < len; i++)
+    grub_test_assert (ucs4[i] == '?', "invalid scalar decoded as UCS-4");
+}
+
+static void
 charset_test (void)
 {
   charset_validation_test ();
   utf8_to_utf16_test ();
+  utf8_scalar_test ();
 }
 
 GRUB_UNIT_TEST ("charset_test", charset_test);

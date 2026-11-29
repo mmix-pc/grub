@@ -76,6 +76,12 @@ grub_utf8_process (grub_uint8_t c, grub_uint32_t *code, int *count)
 	      *count = 0;
 	      return 0;
 	    }
+	  if (*count == 0
+	      && (*code > 0x10ffff || (*code >= 0xd800 && *code <= 0xdfff)))
+	    {
+	      *code = 0;
+	      return 0;
+	    }
 	  return 1;
 	}
     }
@@ -132,8 +138,6 @@ grub_is_valid_utf8 (const grub_uint8_t *src, grub_size_t srcsize)
 	continue;
       if (code == 0)
 	return 1;
-      if (code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
-	return 0;
     }
 
   return count == 0;
