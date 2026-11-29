@@ -19,6 +19,10 @@
 #include <grub/dl.h>
 #include <grub/memory.h>
 #include <grub/test.h>
+#ifdef GRUB_MACHINE_EFI
+#include <grub/efi/efi.h>
+#include <grub/mm.h>
+#endif
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
@@ -74,12 +78,35 @@ fail_region (grub_uint64_t addr, grub_uint64_t size,
   return 1;
 }
 
+#ifdef GRUB_MACHINE_EFI
+struct final_map_test_ctx
+{
+  unsigned count;
+  bool valid;
+};
+
+static grub_err_t
+reject_final_map (const grub_efi_memory_descriptor_t *map,
+                  grub_efi_uintn_t size, grub_efi_uintn_t desc_size, void *data)
+{
+  struct final_map_test_ctx *ctx = data;
+
+  ctx->count++;
+  ctx->valid = map && size && desc_size >= sizeof (*map)
+    && size % desc_size == 0;
+  return GRUB_ERR_BAD_ARGUMENT;
+}
+#endif
+
 static void
 mmap_test (void)
 {
   struct mmap_test_ctx ctx = { 0 };
   unsigned count = 0;
   grub_err_t err;
+#ifdef GRUB_MACHINE_EFI
+  struct final_map_test_ctx final = { 0 };
+#endif
 
   err = grub_mmap_iterate (check_region, &ctx);
   grub_test_assert (!err && ctx.count != 0, "cannot enumerate memory map");
@@ -99,6 +126,12 @@ mmap_test (void)
   grub_errno = GRUB_ERR_NONE;
 
 #ifdef GRUB_MACHINE_EFI
+  err = grub_efi_finish_boot_services_with_hook (NULL, NULL, NULL, NULL, NULL,
+                                                reject_final_map, &final);
+  grub_test_assert (err == GRUB_ERR_BAD_ARGUMENT && final.count == 1
+                    && final.valid && !grub_efi_is_finished,
+                    "final memory map rejection did not cancel handoff");
+  grub_errno = GRUB_ERR_NONE;
   count = 0;
   err = grub_efi_mmap_iterate (stop_region, &count, 0);
   grub_test_assert (!err && count == 1, "EFI memory map hook did not stop");
