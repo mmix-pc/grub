@@ -42,6 +42,18 @@ BEGIN {
   }
 }
 
+# Sort the keys of an associative array using only POSIX awk.
+function sorted_keys(keys, result,    key, n, i) {
+  n = 0
+  for (key in keys) {
+    for (i = n; i > 0 && result[i] > key; i--)
+      result[i + 1] = result[i]
+    result[i + 1] = key
+    n++
+  }
+  return n
+}
+
 # Output the result.
 END {
   if (error >= 1)
@@ -63,7 +75,7 @@ END {
     }
     modlist = ""
     depcount[mod] = 0
-    n = asorti(uniqmods, w)
+    n = sorted_keys(uniqmods, w)
     for (i = 1; i <= n; i++) {
       depmod = w[i]
       modlist = modlist " " depmod;
