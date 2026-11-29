@@ -16,6 +16,35 @@
  *  along with GRUB.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+/*
+ * OpenPGP detached signature verification.
+ *
+ * Provides the verify_detached, trust, distrust and list_trusted commands,
+ * and the "pgp" file verifier: with check_signatures=enforce, every file
+ * GRUB opens must have a valid FILE.sig made by a trusted key.  Trusted keys
+ * are embedded with grub-mkimage --pubkey or added with "trust".
+ *
+ * Standards: RFC 4880 (OpenPGP, v4 keys and signatures) and RFC 9580
+ * (OpenPGP, adds v6 keys and signatures).
+ *
+ * Supported: binary (unarmored) v4 and v6 keys and binary-document
+ * signatures (type 0x00); RSA, and DSA for v4 only; SHA2 and SHA3-256/512
+ * hashes.  Keys with other algorithms are skipped.
+ *
+ * Known limitations:
+ *  - Certificates are not validated: binding signatures, key flags,
+ *    expiry and revocation are ignored, so any supported key or subkey in a
+ *    trusted key file can verify signatures, including encryption subkeys.
+ *  - Signature times are not checked; GRUB has no trusted clock.
+ *  - The issuer is matched by 64-bit key ID, and only the first matching
+ *    key is tried.
+ *  - Not fully RFC 9580 compliant: v4 signatures using SHA-1 or RIPEMD-160
+ *    are accepted (section 9.5), and unknown critical subpackets are not
+ *    rejected (section 5.2.5). SHA-1 and RIPEMD-160 are considered deprecated
+ *    and may be removed in a future release.
+ *  - Subpacket areas are limited to 4096 octets and MPIs to 4094 octets.
+ */
+
 #include <grub/types.h>
 #include <grub/misc.h>
 #include <grub/mm.h>
@@ -81,6 +110,7 @@ static const struct grub_arg_option options[] =
 
 /* Packet versions.  */
 #define GRUB_PGP_VERSION_4		4
+#define GRUB_PGP_VERSION_6		6
 
 /* Signature types (RFC 4880, section 5.2.1).  */
 #define GRUB_PGP_SIG_TYPE_BINARY	0x00
@@ -90,11 +120,30 @@ static const struct grub_arg_option options[] =
 #define GRUB_PGP_PK_RSA_SIGN		3
 #define GRUB_PGP_PK_DSA			17
 
-/* Signature subpacket types (RFC 4880, section 5.2.3.1).  */
-#define GRUB_PGP_SUBPKT_ISSUER		16
+/* Hash algorithms (RFC 9580, section 9.5).  */
+#define GRUB_PGP_HASH_MD5		1
+#define GRUB_PGP_HASH_SHA1		2
+#define GRUB_PGP_HASH_RIPEMD160		3
+#define GRUB_PGP_HASH_SHA256		8
+#define GRUB_PGP_HASH_SHA384		9
+#define GRUB_PGP_HASH_SHA512		10
+#define GRUB_PGP_HASH_SHA224		11
+#define GRUB_PGP_HASH_SHA3_256		12
+#define GRUB_PGP_HASH_SHA3_512		14
 
-/* Octet written to the hash before the v4 signature trailer length (RFC 4880, section 5.2.4).  */
-#define GRUB_PGP_V4_TRAILER_MAGIC	0xff
+/*
+ * Signature subpacket types (RFC 9580, section 5.2.3.7).  Bit 7 of the
+ * type octet is the "critical" flag, not part of the type.
+ */
+#define GRUB_PGP_SUBPKT_TYPE_MASK	0x7f
+#define GRUB_PGP_SUBPKT_ISSUER		16
+#define GRUB_PGP_SUBPKT_ISSUER_FPR	33
+
+/*
+ * Octet written to the hash before the signature trailer length, after the
+ * version octet (RFC 9580, section 5.2.4).  Used by v4 and v6 signatures.
+ */
+#define GRUB_PGP_SIG_TRAILER_MAGIC	0xff
 
 /*
  * V4 fingerprints are the SHA-1 hash of 0x99, a two-octet length and the
@@ -104,15 +153,53 @@ static const struct grub_arg_option options[] =
 #define GRUB_PGP_FINGERPRINT_PREFIX	0x99
 #define GRUB_PGP_FINGERPRINT_SIZE	20
 #define GRUB_PGP_KEYID_SIZE		8
-#define GRUB_PGP_KEYID_OFFSET		(GRUB_PGP_FINGERPRINT_SIZE - GRUB_PGP_KEYID_SIZE)
+#define GRUB_PGP_KEYID_OFFSET		\
+  (GRUB_PGP_FINGERPRINT_SIZE - GRUB_PGP_KEYID_SIZE)
+/*
+ * The short key ID, the shortest key identifier distrust accepts, is 4
+ * octets: the end of a v4 fingerprint or the start of a v6 one.
+ */
 #define GRUB_PGP_SHORT_KEYID_SIZE	4
-#define GRUB_PGP_SHORT_KEYID_OFFSET	(GRUB_PGP_FINGERPRINT_SIZE - GRUB_PGP_SHORT_KEYID_SIZE)
+
+/*
+ * V6 fingerprints are the SHA-256 hash of 0x9b, a four-octet length and the
+ * public key packet body.  The key ID is the high-order 64 bits of the
+ * fingerprint (RFC 9580, section 5.5.4.3).
+ */
+#define GRUB_PGP_V6_FINGERPRINT_PREFIX	0x9b
+#define GRUB_PGP_V6_FINGERPRINT_SIZE	32
+
+#define GRUB_PGP_MAX_FINGERPRINT_SIZE	GRUB_PGP_V6_FINGERPRINT_SIZE
 
 /* Maximum number of MPIs stored for a public key or a signature.  */
 #define GRUB_PGP_MAX_MPIS		10
 
 /* Suffix of detached signature files checked by the verifier.  */
 #define GRUB_PGP_SIG_SUFFIX		".sig"
+
+/* Largest v6 signature salt (RFC 9580, section 9.5).  */
+#define GRUB_PGP_V6_MAX_SALT_LEN	32
+
+/*
+ * OpenPGP hash algorithm IDs, the matching libgcrypt digest and the salt
+ * size v6 signatures must use with it.  A salt size of 0 means the hash
+ * must not be used in v6 signatures (RFC 9580, section 9.5).
+ */
+static const struct
+{
+  int gcry_algo;
+  grub_uint8_t v6_salt_len;
+} pgp_hashes[] =
+  {
+    [GRUB_PGP_HASH_SHA1] =	{ GCRY_MD_SHA1, 0 },
+    [GRUB_PGP_HASH_RIPEMD160] =	{ GCRY_MD_RMD160, 0 },
+    [GRUB_PGP_HASH_SHA256] =	{ GCRY_MD_SHA256, 16 },
+    [GRUB_PGP_HASH_SHA384] =	{ GCRY_MD_SHA384, 24 },
+    [GRUB_PGP_HASH_SHA512] =	{ GCRY_MD_SHA512, 32 },
+    [GRUB_PGP_HASH_SHA224] =	{ GCRY_MD_SHA224, 16 },
+    [GRUB_PGP_HASH_SHA3_256] =	{ GCRY_MD_SHA3_256, 16 },
+    [GRUB_PGP_HASH_SHA3_512] =	{ GCRY_MD_SHA3_512, 32 },
+  };
 
 static grub_err_t
 read_packet_header (grub_file_t sig, grub_uint8_t *out_type, grub_size_t *len)
@@ -177,7 +264,8 @@ read_packet_header (grub_file_t sig, grub_uint8_t *out_type, grub_size_t *len)
     }
 
   /* Bit 6 unset: old format packet length */
-  *out_type = ((type >> GRUB_PGP_HDR_OLD_TAG_SHIFT) & GRUB_PGP_HDR_OLD_TAG_MASK);
+  *out_type = ((type >> GRUB_PGP_HDR_OLD_TAG_SHIFT)
+	       & GRUB_PGP_HDR_OLD_TAG_MASK);
   switch (type & GRUB_PGP_HDR_OLD_LEN_TYPE_MASK)
     {
     case GRUB_PGP_OLD_LEN_1OCTET:
@@ -199,12 +287,23 @@ read_packet_header (grub_file_t sig, grub_uint8_t *out_type, grub_size_t *len)
   return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
 }
 
-struct signature_v4_header
+/*
+ * Fixed fields following the version octet of a v4 or v6 signature packet
+ * (RFC 9580, sections 5.2.3.1 and 5.2.3.2).  The rest of the packet is
+ * variable length:
+ *
+ *   v4: hashed count (2) | hashed subpackets | unhashed count (2) |
+ *       unhashed subpackets | left 16 bits of hash (2) | signature MPIs
+ *
+ *   v6: hashed count (4) | hashed subpackets | unhashed count (4) |
+ *       unhashed subpackets | left 16 bits of hash (2) | salt length (1) |
+ *       salt | signature material
+ */
+struct signature_header
 {
   grub_uint8_t type;
   grub_uint8_t pkeyalgo;
   grub_uint8_t hash;
-  grub_uint16_t hashed_sub;
 } GRUB_PACKED;
 
 struct
@@ -217,14 +316,50 @@ struct
   struct gcry_pk_spec **algo;
   const char *padding;
   const char *module;
+  /* Whether v6 keys and signatures may use this algorithm.  */
+  int v6_allowed;
 } pkalgos[] =
   {
-    [GRUB_PGP_PK_RSA] = { "rsa", "(sig-val (rsa (s %M)))", 1, "(public-key (rsa (n %M) (e %M)))", 2, &grub_crypto_pk_rsa, "pkcs1", "gcry_rsa" },
-    [GRUB_PGP_PK_RSA_SIGN] = { "rsa", "(sig-val (rsa (s %M)))", 1, "(public-key (rsa (n %M) (e %M)))", 2, &grub_crypto_pk_rsa, "pkcs1", "gcry_rsa" },
+    [GRUB_PGP_PK_RSA] = { "rsa", "(sig-val (rsa (s %M)))", 1,
+			  "(public-key (rsa (n %M) (e %M)))",
+			  2, &grub_crypto_pk_rsa, "pkcs1", "gcry_rsa", 1 },
+    [GRUB_PGP_PK_RSA_SIGN] = { "rsa", "(sig-val (rsa (s %M)))", 1,
+			       "(public-key (rsa (n %M) (e %M)))",
+			       2, &grub_crypto_pk_rsa, "pkcs1", "gcry_rsa", 1 },
+    /* RFC 9580, section 12.5: DSA is deprecated; accepted for v4 only.  */
     [GRUB_PGP_PK_DSA] = { "dsa", "(sig-val (dsa (r %M) (s %M)))", 2,
 			  "(public-key (dsa (p %M) (q %M) (g %M) (y %M)))",
-			  4, &grub_crypto_pk_dsa, "raw", "gcry_dsa" },
+			  4, &grub_crypto_pk_dsa, "raw", "gcry_dsa", 0 }
   };
+
+/*
+ * Whether public-key algorithm PK is supported for keys and signatures of
+ * packet version VERSION.
+ */
+static int
+is_pkalgo_supported (grub_uint8_t pk, grub_uint8_t version)
+{
+  if (pk >= ARRAY_SIZE (pkalgos) || pkalgos[pk].name == NULL)
+    return 0;
+  if (version == GRUB_PGP_VERSION_6 && !pkalgos[pk].v6_allowed)
+    return 0;
+  return 1;
+}
+
+/*
+ * Whether a signature made with public-key algorithm SIG_ALGO can be checked
+ * with a key of algorithm KEY_ALGO.  The key's MPIs are passed to the
+ * signature algorithm's verifier, so the two must have the same key
+ * material.  RSA and RSA Sign-Only keys do.
+ */
+static int
+is_pkalgo_compatible (grub_uint8_t key_algo, grub_uint8_t sig_algo)
+{
+  if (key_algo == sig_algo)
+    return 1;
+  return (key_algo == GRUB_PGP_PK_RSA || key_algo == GRUB_PGP_PK_RSA_SIGN)
+	 && (sig_algo == GRUB_PGP_PK_RSA || sig_algo == GRUB_PGP_PK_RSA_SIGN);
+}
 
 struct grub_public_key
 {
@@ -235,10 +370,37 @@ struct grub_public_key
 struct grub_public_subkey
 {
   struct grub_public_subkey *next;
-  grub_uint8_t type;
-  grub_uint32_t fingerprint[GRUB_PGP_FINGERPRINT_SIZE / sizeof (grub_uint32_t)];
+  /* Public-key algorithm of the key packet.  */
+  grub_uint8_t pkalgo;
+  /* Key packet version: GRUB_PGP_VERSION_4 or GRUB_PGP_VERSION_6.  */
+  grub_uint8_t version;
+  grub_uint8_t fingerprint[GRUB_PGP_MAX_FINGERPRINT_SIZE];
+  grub_size_t fingerprint_len;
   gcry_mpi_t mpis[GRUB_PGP_MAX_MPIS];
 };
+
+/*
+ * The 8-octet key ID within a subkey's fingerprint: the last 8 octets for
+ * v4 keys and the first 8 for v6 keys.
+ */
+static const grub_uint8_t *
+get_subkey_keyid (const struct grub_public_subkey *sk)
+{
+  if (sk->version == GRUB_PGP_VERSION_6)
+    return sk->fingerprint;
+  return sk->fingerprint + GRUB_PGP_KEYID_OFFSET;
+}
+
+static void
+free_subkey (struct grub_public_subkey *sk)
+{
+  grub_size_t i;
+
+  for (i = 0; i < ARRAY_SIZE (sk->mpis); i++)
+    if (sk->mpis[i])
+      _gcry_mpi_release (sk->mpis[i]);
+  grub_free (sk);
+}
 
 static void
 free_pk (struct grub_public_key *pk)
@@ -246,36 +408,41 @@ free_pk (struct grub_public_key *pk)
   struct grub_public_subkey *nsk, *sk;
   for (sk = pk->subkeys; sk; sk = nsk)
     {
-      grub_size_t i;
-      for (i = 0; i < ARRAY_SIZE (sk->mpis); i++)
-	if (sk->mpis[i])
-	  _gcry_mpi_release (sk->mpis[i]);
       nsk = sk->next;
-      grub_free (sk);
+      free_subkey (sk);
     }
   grub_free (pk);
 }
 
 #define READBUF_SIZE 4096
 
+/*
+ * Public key packet layout (RFC 9580, section 5.5.2):
+ *
+ *   v4: version (1) | creation time (4) | algorithm (1) | key material
+ *   v6: version (1) | creation time (4) | algorithm (1) |
+ *       key material length (4) | key material
+ *
+ * The fingerprint covers the whole packet body; see the
+ * GRUB_PGP_*FINGERPRINT* definitions.
+ */
 struct grub_public_key *
 grub_load_public_key (grub_file_t f)
 {
   grub_err_t err;
   struct grub_public_key *ret;
   struct grub_public_subkey **last = 0;
+  struct grub_public_subkey *sk = NULL;
   void *fingerprint_context = NULL;
   grub_uint8_t *buffer = NULL;
 
   ret = grub_zalloc (sizeof (*ret));
   if (!ret)
-    {
-      grub_free (fingerprint_context);
-      return NULL;
-    }
+    return NULL;
 
   buffer = grub_zalloc (READBUF_SIZE);
-  fingerprint_context = grub_zalloc (GRUB_MD_SHA1->contextsize);
+  fingerprint_context = grub_zalloc (grub_max (GRUB_MD_SHA1->contextsize,
+					       GRUB_MD_SHA256->contextsize));
 
   if (!buffer || !fingerprint_context)
     goto fail;
@@ -288,11 +455,11 @@ grub_load_public_key (grub_file_t f)
       grub_size_t len;
       grub_uint8_t v, pk;
       grub_uint32_t creation_time;
+      grub_uint32_t material_len_be = 0;
+      grub_size_t material_len = 0, material_read = 0;
       grub_off_t pend;
-      struct grub_public_subkey *sk;
       grub_size_t i;
-      grub_uint16_t len_be;
-      grub_uint8_t fp_prefix = GRUB_PGP_FINGERPRINT_PREFIX;
+      const gcry_md_spec_t *fpr_md;
 
       err = read_packet_header (f, &type, &len);
 
@@ -342,7 +509,7 @@ grub_load_public_key (grub_file_t f)
 
       grub_dprintf ("crypt", "v = %x\n", v);
 
-      if (v != GRUB_PGP_VERSION_4)
+      if (v != GRUB_PGP_VERSION_4 && v != GRUB_PGP_VERSION_6)
 	{
 	  grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
 	  goto fail;
@@ -363,8 +530,40 @@ grub_load_public_key (grub_file_t f)
 
       grub_dprintf ("crypt", "pk = %x\n", pk);
 
-      if (pk >= ARRAY_SIZE (pkalgos) || pkalgos[pk].name == NULL)
+      if (v == GRUB_PGP_VERSION_6)
 	{
+	  const grub_size_t hdr_len = sizeof (v) + sizeof (creation_time)
+				      + sizeof (pk) + sizeof (material_len_be);
+
+	  if (grub_file_read (f, &material_len_be, sizeof (material_len_be))
+	      != sizeof (material_len_be))
+	    {
+	      grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+	      goto fail;
+	    }
+	  material_len = grub_be_to_cpu32 (material_len_be);
+
+	  /* The key material is the rest of the packet.  */
+	  if (len < hdr_len || material_len != len - hdr_len)
+	    {
+	      grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+	      goto fail;
+	    }
+	}
+      else if (len > GRUB_TYPE_U_MAX (grub_uint16_t))
+	{
+	  /* A v4 fingerprint covers a two-octet packet length.  */
+	  grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+	  goto fail;
+	}
+
+      /*
+       * Skip keys with unsupported algorithms, including ones not allowed
+       * for this key version, so other keys in the file remain usable.
+       */
+      if (!is_pkalgo_supported (pk, v))
+	{
+	  grub_dprintf ("crypt", "skipping v%d key with algorithm %d\n", v, pk);
 	  grub_file_seek (f, pend);
 	  continue;
 	}
@@ -372,15 +571,35 @@ grub_load_public_key (grub_file_t f)
       sk = grub_zalloc (sizeof (struct grub_public_subkey));
       if (!sk)
 	goto fail;
+      sk->version = v;
+      sk->pkalgo = pk;
 
-      grub_memset (fingerprint_context, 0, GRUB_MD_SHA1->contextsize);
-      GRUB_MD_SHA1->init (fingerprint_context, 0);
-      GRUB_MD_SHA1->write (fingerprint_context, &fp_prefix, sizeof (fp_prefix));
-      len_be = grub_cpu_to_be16 (len);
-      GRUB_MD_SHA1->write (fingerprint_context, &len_be, sizeof (len_be));
-      GRUB_MD_SHA1->write (fingerprint_context, &v, sizeof (v));
-      GRUB_MD_SHA1->write (fingerprint_context, &creation_time, sizeof (creation_time));
-      GRUB_MD_SHA1->write (fingerprint_context, &pk, sizeof (pk));
+      fpr_md = (v == GRUB_PGP_VERSION_6) ? GRUB_MD_SHA256 : GRUB_MD_SHA1;
+      grub_memset (fingerprint_context, 0, fpr_md->contextsize);
+      fpr_md->init (fingerprint_context, 0);
+      if (v == GRUB_PGP_VERSION_6)
+	{
+	  grub_uint8_t fp_prefix = GRUB_PGP_V6_FINGERPRINT_PREFIX;
+	  grub_uint32_t len_be = grub_cpu_to_be32 ((grub_uint32_t) len);
+
+	  fpr_md->write (fingerprint_context, &fp_prefix, sizeof (fp_prefix));
+	  fpr_md->write (fingerprint_context, &len_be, sizeof (len_be));
+	}
+      else
+	{
+	  grub_uint8_t fp_prefix = GRUB_PGP_FINGERPRINT_PREFIX;
+	  grub_uint16_t len_be = grub_cpu_to_be16 ((grub_uint16_t) len);
+
+	  fpr_md->write (fingerprint_context, &fp_prefix, sizeof (fp_prefix));
+	  fpr_md->write (fingerprint_context, &len_be, sizeof (len_be));
+	}
+      fpr_md->write (fingerprint_context, &v, sizeof (v));
+      fpr_md->write (fingerprint_context, &creation_time,
+		     sizeof (creation_time));
+      fpr_md->write (fingerprint_context, &pk, sizeof (pk));
+      if (v == GRUB_PGP_VERSION_6)
+	fpr_md->write (fingerprint_context, &material_len_be,
+		       sizeof (material_len_be));
 
       for (i = 0; i < pkalgos[pk].nmpipub; i++)
 	{
@@ -389,57 +608,58 @@ grub_load_public_key (grub_file_t f)
 	  if (grub_file_read (f, &l, sizeof (l)) != sizeof (l))
 	    {
 	      grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
-	      break;
+	      goto fail;
 	    }
 
 	  lb = (grub_be_to_cpu16 (l) + GRUB_CHAR_BIT - 1) / GRUB_CHAR_BIT;
 	  if (lb > READBUF_SIZE - sizeof (grub_uint16_t))
 	    {
 	      grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
-	      break;
+	      goto fail;
 	    }
 	  if (grub_file_read (f, buffer + sizeof (grub_uint16_t), lb) != (grub_ssize_t) lb)
 	    {
 	      grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
-	      break;
+	      goto fail;
 	    }
 	  grub_memcpy (buffer, &l, sizeof (l));
+	  material_read += lb + sizeof (grub_uint16_t);
 
-	  GRUB_MD_SHA1->write (fingerprint_context, buffer, lb + sizeof (grub_uint16_t));
+	  fpr_md->write (fingerprint_context, buffer,
+			 lb + sizeof (grub_uint16_t));
 
 	  if (_gcry_mpi_scan (&sk->mpis[i], GCRYMPI_FMT_PGP,
 			     buffer, lb + sizeof (grub_uint16_t), 0))
 	    {
 	      grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
-	      break;
+	      goto fail;
 	    }
 	}
 
-      if (i < pkalgos[pk].nmpipub)
+      /* The MPIs must fill the declared v6 key material exactly.  */
+      if (v == GRUB_PGP_VERSION_6 && material_read != material_len)
 	{
-	  grub_size_t j;
-	  for (j = 0; j < ARRAY_SIZE (sk->mpis); j++)
-	    {
-	      if (sk->mpis[j])
-	        _gcry_mpi_release (sk->mpis[j]);
-	    }
-	  grub_free (sk);
+	  grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
 	  goto fail;
 	}
 
-      GRUB_MD_SHA1->final (fingerprint_context);
+      fpr_md->final (fingerprint_context);
 
-      grub_memcpy (sk->fingerprint, GRUB_MD_SHA1->read (fingerprint_context),
-		   GRUB_PGP_FINGERPRINT_SIZE);
+      sk->fingerprint_len = fpr_md->mdlen;
+      grub_memcpy (sk->fingerprint, fpr_md->read (fingerprint_context),
+		   sk->fingerprint_len);
 
       *last = sk;
       last = &sk->next;
+      sk = NULL;
 
       grub_dprintf ("crypt", "actual pos: %x, expected: %x\n", (int)grub_file_tell (f), (int)pend);
 
       grub_file_seek (f, pend);
     }
  fail:
+  if (sk)
+    free_subkey (sk);
   free_pk (ret);
   grub_free (fingerprint_context);
   grub_free (buffer);
@@ -453,8 +673,7 @@ grub_crypto_pk_locate_subkey (grub_uint64_t keyid, struct grub_public_key *pkey)
 {
   struct grub_public_subkey *sk;
   for (sk = pkey->subkeys; sk; sk = sk->next)
-    if (grub_memcmp ((grub_uint8_t *) sk->fingerprint + GRUB_PGP_KEYID_OFFSET,
-		     &keyid, GRUB_PGP_KEYID_SIZE) == 0)
+    if (grub_memcmp (get_subkey_keyid (sk), &keyid, GRUB_PGP_KEYID_SIZE) == 0)
       return sk;
   return 0;
 }
@@ -476,74 +695,74 @@ grub_crypto_pk_locate_subkey_in_trustdb (grub_uint64_t keyid)
 struct grub_pubkey_context
 {
   grub_file_t sig;
-  struct signature_v4_header v4;
   grub_uint8_t v;
+  struct signature_header hdr;
+  /* Hashed subpacket area; fed to the hash after the signed data.  */
+  grub_uint8_t *hashed;
+  grub_size_t hashed_len;
+  /* Left 16 bits of the signed hash value.  */
+  grub_uint8_t hash_start[2];
+  /* Issuer key ID, as raw fingerprint octets.  */
+  grub_uint64_t keyid;
   const gcry_md_spec_t *hash;
   void *hash_context;
 };
 
+/*
+ * Read a signature subpacket area: a 2-octet (v4) or 4-octet (v6)
+ * big-endian count followed by that many octets.  On success, *out is
+ * NULL if the area is empty and otherwise a buffer the caller must free.
+ */
 static grub_err_t
-grub_verify_signature_init (struct grub_pubkey_context *ctxt, grub_file_t sig)
+read_subpacket_area (grub_file_t sig, grub_uint8_t version,
+		     grub_uint8_t **out, grub_size_t *out_len)
 {
   grub_size_t len;
-  grub_uint8_t h;
-  grub_uint8_t t;
-  grub_uint8_t pk;
-  grub_err_t err;
-  grub_uint8_t type = 0;
+  grub_uint8_t *buf;
 
-  grub_memset (ctxt, 0, sizeof (*ctxt));
+  *out = NULL;
+  *out_len = 0;
 
-  err = read_packet_header (sig, &type, &len);
-  if (err)
-    return err;
+  if (version == GRUB_PGP_VERSION_4)
+    {
+      grub_uint16_t l16;
 
-  if (type != GRUB_PGP_PACKET_SIGNATURE)
+      if (grub_file_read (sig, &l16, sizeof (l16)) != sizeof (l16))
+	return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+      len = grub_be_to_cpu16 (l16);
+    }
+  else
+    {
+      grub_uint32_t l32;
+
+      if (grub_file_read (sig, &l32, sizeof (l32)) != sizeof (l32))
+	return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+      len = grub_be_to_cpu32 (l32);
+    }
+
+  if (len > READBUF_SIZE)
     return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+  if (len == 0)
+    return GRUB_ERR_NONE;
 
-  if (grub_file_read (sig, &ctxt->v, sizeof (ctxt->v)) != sizeof (ctxt->v))
-    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
-
-  if (ctxt->v != GRUB_PGP_VERSION_4)
-    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
-
-  if (grub_file_read (sig, &ctxt->v4, sizeof (ctxt->v4)) != sizeof (ctxt->v4))
-    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
-
-  h = ctxt->v4.hash;
-  t = ctxt->v4.type;
-  pk = ctxt->v4.pkeyalgo;
-
-  if (t != GRUB_PGP_SIG_TYPE_BINARY)
-    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
-
-  if (pk >= ARRAY_SIZE (pkalgos) || pkalgos[pk].name == NULL)
-    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
-
-  ctxt->hash = grub_crypto_lookup_md_by_algo (h);
-  if (!ctxt->hash)
-    return grub_error (GRUB_ERR_BAD_SIGNATURE, "hash `%d' not loaded", h);
-
-  grub_dprintf ("crypt", "alive\n");
-
-  ctxt->hash_context = grub_zalloc (ctxt->hash->contextsize);
-  if (!ctxt->hash_context)
+  buf = grub_malloc (len);
+  if (!buf)
     return grub_errno;
+  if (grub_file_read (sig, buf, len) != (grub_ssize_t) len)
+    {
+      grub_free (buf);
+      return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+    }
 
-  ctxt->hash->init (ctxt->hash_context, 0);
-  ctxt->sig = sig;
-
+  *out = buf;
+  *out_len = len;
   return GRUB_ERR_NONE;
 }
 
-static grub_err_t
-grub_pubkey_write (void *ctxt_, void *buf, grub_size_t size)
-{
-  struct grub_pubkey_context *ctxt = ctxt_;
-  ctxt->hash->write (ctxt->hash_context, buf, size);
-  return GRUB_ERR_NONE;
-}
-
+/*
+ * Find the issuer key ID in a subpacket area, from either an Issuer Key ID
+ * subpacket or an Issuer Fingerprint subpacket.
+ */
 static grub_err_t
 parse_signature_keyid (grub_uint64_t *keyid,
                        const grub_uint8_t *readbuf,
@@ -551,6 +770,9 @@ parse_signature_keyid (grub_uint64_t *keyid,
 {
   const grub_uint8_t *ptr;
   grub_uint32_t l;
+
+  if (readbuf == NULL || len <= 0)
+    return GRUB_ERR_EOF;
 
   for (ptr = readbuf; ptr < readbuf + len; ptr += l)
     {
@@ -578,14 +800,172 @@ parse_signature_keyid (grub_uint64_t *keyid,
       if (l > ((readbuf + len) - ptr))
         return GRUB_ERR_EOF;
 
-      if (*ptr == GRUB_PGP_SUBPKT_ISSUER && l >= 1 + GRUB_PGP_KEYID_SIZE)
-        {
-          *keyid = grub_get_unaligned64 (ptr + 1);
-          return GRUB_ERR_NONE;
-        }
+      switch (*ptr & GRUB_PGP_SUBPKT_TYPE_MASK)
+	{
+	case GRUB_PGP_SUBPKT_ISSUER:
+	  if (l >= 1 + GRUB_PGP_KEYID_SIZE)
+	    {
+	      *keyid = grub_get_unaligned64 (ptr + 1);
+	      return GRUB_ERR_NONE;
+	    }
+	  break;
+
+	case GRUB_PGP_SUBPKT_ISSUER_FPR:
+	  /* Key version octet, then the fingerprint.  */
+	  if (l >= 2 + GRUB_PGP_FINGERPRINT_SIZE
+	      && ptr[1] == GRUB_PGP_VERSION_4)
+	    {
+	      *keyid = grub_get_unaligned64 (ptr + 2 + GRUB_PGP_KEYID_OFFSET);
+	      return GRUB_ERR_NONE;
+	    }
+	  if (l >= 2 + GRUB_PGP_V6_FINGERPRINT_SIZE
+	      && ptr[1] == GRUB_PGP_VERSION_6)
+	    {
+	      *keyid = grub_get_unaligned64 (ptr + 2);
+	      return GRUB_ERR_NONE;
+	    }
+	  break;
+	}
     }
 
   return GRUB_ERR_EOF;
+}
+
+static grub_err_t
+grub_verify_signature_init (struct grub_pubkey_context *ctxt, grub_file_t sig)
+{
+  grub_size_t len;
+  grub_uint8_t h;
+  grub_uint8_t pk;
+  grub_err_t err;
+  grub_uint8_t type = 0;
+  grub_uint8_t *unhashed = NULL;
+  grub_size_t unhashed_len;
+  grub_uint8_t salt[GRUB_PGP_V6_MAX_SALT_LEN];
+  grub_uint8_t salt_len = 0;
+
+  grub_memset (ctxt, 0, sizeof (*ctxt));
+
+  err = read_packet_header (sig, &type, &len);
+  if (err)
+    return err;
+
+  if (type != GRUB_PGP_PACKET_SIGNATURE)
+    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+
+  if (grub_file_read (sig, &ctxt->v, sizeof (ctxt->v)) != sizeof (ctxt->v))
+    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+
+  if (ctxt->v != GRUB_PGP_VERSION_4 && ctxt->v != GRUB_PGP_VERSION_6)
+    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+
+  if (grub_file_read (sig, &ctxt->hdr, sizeof (ctxt->hdr))
+      != sizeof (ctxt->hdr))
+    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+
+  h = ctxt->hdr.hash;
+  pk = ctxt->hdr.pkeyalgo;
+
+  if (ctxt->hdr.type != GRUB_PGP_SIG_TYPE_BINARY)
+    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+
+  if (!is_pkalgo_supported (pk, ctxt->v))
+    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+
+  /*
+   * MD5 is broken, and signatures that depend on it must not validate
+   * (RFC 9580, sections 5.2.5 and 9.5).
+   */
+  if (h == GRUB_PGP_HASH_MD5)
+    return grub_error (GRUB_ERR_BAD_SIGNATURE,
+		       N_("MD5 signatures are not accepted"));
+
+  if (h >= ARRAY_SIZE (pgp_hashes) || pgp_hashes[h].gcry_algo == 0)
+    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("hash `%d' not loaded"), h);
+
+  /* SHA-1 and RIPEMD-160 are not allowed in v6 signatures.  */
+  if (ctxt->v == GRUB_PGP_VERSION_6 && pgp_hashes[h].v6_salt_len == 0)
+    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+
+  ctxt->hash = grub_crypto_lookup_md_by_algo (pgp_hashes[h].gcry_algo);
+  if (!ctxt->hash)
+    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("hash `%d' not loaded"), h);
+
+  /*
+   * Read the rest of the packet up to the signature material now.  V6
+   * signatures hash the salt before the signed data, and the salt comes
+   * after both subpacket areas.
+   */
+  err = read_subpacket_area (sig, ctxt->v, &ctxt->hashed, &ctxt->hashed_len);
+  if (err)
+    goto fail;
+
+  err = read_subpacket_area (sig, ctxt->v, &unhashed, &unhashed_len);
+  if (err)
+    goto fail;
+
+  if (grub_file_read (sig, ctxt->hash_start, sizeof (ctxt->hash_start))
+      != sizeof (ctxt->hash_start))
+    {
+      err = grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+      goto fail;
+    }
+
+  if (ctxt->v == GRUB_PGP_VERSION_6)
+    {
+      /* The salt size is fixed by the hash algorithm.  */
+      if (grub_file_read (sig, &salt_len, sizeof (salt_len))
+	  != sizeof (salt_len)
+	  || salt_len != pgp_hashes[h].v6_salt_len
+	  || grub_file_read (sig, salt, salt_len) != salt_len)
+	{
+	  err = grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+	  goto fail;
+	}
+    }
+
+  /* The issuer may be in either the hashed or the unhashed area.  */
+  if (parse_signature_keyid (&ctxt->keyid, ctxt->hashed,
+			     ctxt->hashed_len) != GRUB_ERR_NONE
+      && parse_signature_keyid (&ctxt->keyid, unhashed,
+				unhashed_len) != GRUB_ERR_NONE)
+    {
+      err = grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+      goto fail;
+    }
+
+  grub_free (unhashed);
+  unhashed = NULL;
+
+  grub_dprintf ("crypt", "alive\n");
+
+  ctxt->hash_context = grub_zalloc (ctxt->hash->contextsize);
+  if (!ctxt->hash_context)
+    {
+      err = grub_errno;
+      goto fail;
+    }
+
+  ctxt->hash->init (ctxt->hash_context, 0);
+  if (salt_len)
+    ctxt->hash->write (ctxt->hash_context, salt, salt_len);
+  ctxt->sig = sig;
+
+  return GRUB_ERR_NONE;
+
+ fail:
+  grub_free (unhashed);
+  grub_free (ctxt->hashed);
+  ctxt->hashed = NULL;
+  return err;
+}
+
+static grub_err_t
+grub_pubkey_write (void *ctxt_, void *buf, grub_size_t size)
+{
+  struct grub_pubkey_context *ctxt = ctxt_;
+  ctxt->hash->write (ctxt->hash_context, buf, size);
+  return GRUB_ERR_NONE;
 }
 
 static grub_err_t
@@ -595,58 +975,44 @@ grub_verify_signature_real (struct grub_pubkey_context *ctxt,
   gcry_mpi_t mpis[GRUB_PGP_MAX_MPIS] = {NULL};
   gcry_sexp_t hsexp = NULL, pubkey = NULL, sig = NULL;
   grub_size_t errof;
-  grub_uint8_t pk = ctxt->v4.pkeyalgo;
+  grub_uint8_t pk = ctxt->hdr.pkeyalgo;
   grub_size_t i;
   grub_uint8_t *readbuf = NULL;
   unsigned char *hval;
-  grub_ssize_t rem = grub_be_to_cpu16 (ctxt->v4.hashed_sub);
-  /* The hashed trailer length covers the version octet and the v4 header.  */
-  grub_uint32_t headlen = grub_cpu_to_be32 (rem + sizeof (ctxt->v) + sizeof (ctxt->v4));
+  grub_uint32_t headlen;
   grub_uint8_t s;
-  grub_uint16_t unhashed_sub;
-  grub_ssize_t r;
-  grub_uint8_t hash_start[2];
-  grub_uint64_t keyid = 0;
-  grub_err_t keyid_res;
   struct grub_public_subkey *sk;
 
   readbuf = grub_malloc (READBUF_SIZE);
   if (!readbuf)
     goto fail;
 
+  /* Hashed part of the packet: version, fixed fields, hashed subpackets.  */
   ctxt->hash->write (ctxt->hash_context, &ctxt->v, sizeof (ctxt->v));
-  ctxt->hash->write (ctxt->hash_context, &ctxt->v4, sizeof (ctxt->v4));
+  ctxt->hash->write (ctxt->hash_context, &ctxt->hdr, sizeof (ctxt->hdr));
+  if (ctxt->v == GRUB_PGP_VERSION_4)
+    {
+      grub_uint16_t count = grub_cpu_to_be16 ((grub_uint16_t) ctxt->hashed_len);
 
-  if (rem > READBUF_SIZE)
-    goto fail;
-  r = grub_file_read (ctxt->sig, readbuf, rem);
-  if (r != rem)
-    goto fail;
-  ctxt->hash->write (ctxt->hash_context, readbuf, r);
-  /* keyid packet may be in a hashed or unhashed subpacket; check hashed */
-  keyid_res = parse_signature_keyid (&keyid, readbuf, r);
+      ctxt->hash->write (ctxt->hash_context, &count, sizeof (count));
+      headlen = sizeof (ctxt->v) + sizeof (ctxt->hdr) + sizeof (count);
+    }
+  else
+    {
+      grub_uint32_t count = grub_cpu_to_be32 ((grub_uint32_t) ctxt->hashed_len);
 
+      ctxt->hash->write (ctxt->hash_context, &count, sizeof (count));
+      headlen = sizeof (ctxt->v) + sizeof (ctxt->hdr) + sizeof (count);
+    }
+  if (ctxt->hashed_len)
+    ctxt->hash->write (ctxt->hash_context, ctxt->hashed, ctxt->hashed_len);
+
+  /* Trailer: version, 0xff, then the length of the hashed part.  */
+  headlen = grub_cpu_to_be32 (headlen + (grub_uint32_t) ctxt->hashed_len);
   ctxt->hash->write (ctxt->hash_context, &ctxt->v, sizeof (ctxt->v));
-  s = GRUB_PGP_V4_TRAILER_MAGIC;
+  s = GRUB_PGP_SIG_TRAILER_MAGIC;
   ctxt->hash->write (ctxt->hash_context, &s, sizeof (s));
   ctxt->hash->write (ctxt->hash_context, &headlen, sizeof (headlen));
-
-  r = grub_file_read (ctxt->sig, &unhashed_sub, sizeof (unhashed_sub));
-  if (r != sizeof (unhashed_sub))
-    goto fail;
-  rem = grub_be_to_cpu16 (unhashed_sub);
-  if (rem > READBUF_SIZE)
-    goto fail;
-  r = grub_file_read (ctxt->sig, readbuf, rem);
-  if (r != rem)
-    goto fail;
-  if (keyid_res != GRUB_ERR_NONE)
-    {
-      /* keyid was not in hashed packets; check unhashed */
-      keyid_res = parse_signature_keyid (&keyid, readbuf, r);
-      if (keyid_res != GRUB_ERR_NONE)
-        goto fail;
-    }
 
   ctxt->hash->final (ctxt->hash_context);
 
@@ -654,9 +1020,7 @@ grub_verify_signature_real (struct grub_pubkey_context *ctxt,
 
   hval = ctxt->hash->read (ctxt->hash_context);
 
-  if (grub_file_read (ctxt->sig, hash_start, sizeof (hash_start)) != sizeof (hash_start))
-    goto fail;
-  if (grub_memcmp (hval, hash_start, sizeof (hash_start)) != 0)
+  if (grub_memcmp (hval, ctxt->hash_start, sizeof (ctxt->hash_start)) != 0)
     goto fail;
 
   grub_dprintf ("crypt", "@ %x\n", (int)grub_file_tell (ctxt->sig));
@@ -687,14 +1051,30 @@ grub_verify_signature_real (struct grub_pubkey_context *ctxt,
     }
 
   if (pkey)
-    sk = grub_crypto_pk_locate_subkey (keyid, pkey);
+    sk = grub_crypto_pk_locate_subkey (ctxt->keyid, pkey);
   else
-    sk = grub_crypto_pk_locate_subkey_in_trustdb (keyid);
+    sk = grub_crypto_pk_locate_subkey_in_trustdb (ctxt->keyid);
   if (!sk)
     {
       /* TRANSLATORS: %08x is 32-bit key id.  */
       grub_error (GRUB_ERR_BAD_SIGNATURE,
-		  N_("public key %08" PRIxGRUB_UINT64_T " not found"), keyid);
+		  N_("public key %08" PRIxGRUB_UINT64_T " not found"),
+		  ctxt->keyid);
+      goto fail;
+    }
+
+  /*
+   * V4 keys make v4 signatures and v6 keys make v6 signatures
+   * (RFC 9580, section 5.2).
+   */
+  if (sk->version != ctxt->v)
+    goto fail;
+
+  if (!is_pkalgo_compatible (sk->pkalgo, pk))
+    {
+      grub_error (GRUB_ERR_BAD_SIGNATURE,
+		  N_("signature algorithm %d does not match key algorithm %d"),
+		  pk, sk->pkalgo);
       goto fail;
     }
 
@@ -755,6 +1135,7 @@ grub_pubkey_close_real (struct grub_pubkey_context *ctxt)
     grub_file_close (ctxt->sig);
   if (ctxt->hash_context)
     grub_free (ctxt->hash_context);
+  grub_free (ctxt->hashed);
 }
 
 static void
@@ -837,6 +1218,18 @@ grub_cmd_trust (grub_extcmd_context_t ctxt,
     }
   grub_file_close (pkf);
 
+  /*
+   * Keys with unsupported algorithms are skipped when loading.  If none is
+   * left, the file adds nothing; an empty entry could never verify a
+   * signature or be removed with distrust, so fail instead of adding one.
+   */
+  if (pk->subkeys == NULL)
+    {
+      free_pk (pk);
+      return grub_error (GRUB_ERR_BAD_FILE_TYPE,
+			 N_("no supported keys in `%s'"), args[0]);
+    }
+
   pk->next = grub_pk_trusted;
   grub_pk_trusted = pk;
 
@@ -855,46 +1248,140 @@ grub_cmd_list (grub_command_t cmd  __attribute__ ((unused)),
     for (sk = pk->subkeys; sk; sk = sk->next)
       {
 	unsigned i;
-	for (i = 0; i < GRUB_PGP_FINGERPRINT_SIZE; i += 2)
-	  grub_printf ("%02x%02x ", ((grub_uint8_t *) sk->fingerprint)[i],
-		       ((grub_uint8_t *) sk->fingerprint)[i + 1]);
+	for (i = 0; i + 1 < sk->fingerprint_len; i += 2)
+	  grub_printf ("%02x%02x ", sk->fingerprint[i], sk->fingerprint[i + 1]);
 	grub_printf ("\n");
       }
 
   return GRUB_ERR_NONE;
 }
 
+/*
+ * Whether ID, ID_LEN lowercase hexadecimal digits, identifies key SK.  A v4
+ * key ID is the end of the fingerprint and a v6 key ID the start
+ * (RFC 9580, section 5.5.4), so ID must be the end of a v4 fingerprint or
+ * the start of a v6 one.  This accepts the 32-bit short key ID, the 64-bit
+ * key ID and the full fingerprint.
+ */
+static int
+is_keyid_match (const struct grub_public_subkey *sk, const char *id,
+		grub_size_t id_len)
+{
+  static const char hexdigits[] = "0123456789abcdef";
+  char hex[2 * GRUB_PGP_MAX_FINGERPRINT_SIZE];
+  grub_size_t hex_len = 2 * sk->fingerprint_len;
+  grub_size_t i;
+
+  if (id_len > hex_len)
+    return 0;
+  for (i = 0; i < sk->fingerprint_len; i++)
+    {
+      hex[2 * i] = hexdigits[sk->fingerprint[i] >> 4];
+      hex[2 * i + 1] = hexdigits[sk->fingerprint[i] & 0xf];
+    }
+  if (sk->version == GRUB_PGP_VERSION_6)
+    return grub_memcmp (hex, id, id_len) == 0;
+  return grub_memcmp (hex + hex_len - id_len, id, id_len) == 0;
+}
+
+/* Whether key SK has fingerprint FPR of FPR_LEN octets.  */
+static int
+has_fingerprint (const struct grub_public_subkey *sk, const grub_uint8_t *fpr,
+		 grub_size_t fpr_len)
+{
+  return sk->fingerprint_len == fpr_len
+	 && grub_memcmp (sk->fingerprint, fpr, fpr_len) == 0;
+}
+
 static grub_err_t
 grub_cmd_distrust (grub_command_t cmd  __attribute__ ((unused)),
 		   int argc, char **args)
 {
-  grub_uint32_t keyid, keyid_be;
+  char id[2 * GRUB_PGP_MAX_FINGERPRINT_SIZE + 1];
+  grub_size_t id_len = 0;
   struct grub_public_key **pkey;
   struct grub_public_subkey *sk;
+  grub_uint8_t match[GRUB_PGP_MAX_FINGERPRINT_SIZE];
+  grub_size_t match_len = 0;
+  int i;
 
   if (argc < 1)
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("one argument expected"));
-  keyid = grub_strtoull (args[0], 0, 16);
-  if (grub_errno)
-    return grub_errno;
-  keyid_be = grub_cpu_to_be32 (keyid);
 
-  for (pkey = &grub_pk_trusted; *pkey; pkey = &((*pkey)->next))
+  /*
+   * Join the arguments and drop spaces, so that a fingerprint copied from
+   * list_trusted, which prints it in groups, works with or without quotes.
+   * Earlier versions of GRUB accepted a "0x" prefix, so ignore one.
+   */
+  for (i = 0; i < argc; i++)
     {
-      struct grub_public_key *next;
+      const char *p = args[i];
+
+      if (i == 0 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
+	p += 2;
+      for (; *p != '\0'; p++)
+	{
+	  if (*p == ' ')
+	    continue;
+	  if (!grub_isxdigit (*p))
+	    return grub_error (GRUB_ERR_BAD_ARGUMENT,
+			       N_("invalid key ID `%s'"), args[i]);
+	  if (id_len == sizeof (id) - 1)
+	    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("key ID is too long"));
+	  id[id_len++] = grub_tolower (*p);
+	}
+    }
+  id[id_len] = '\0';
+
+  /* Shorter IDs match too many keys to be useful.  */
+  if (id_len < 2 * GRUB_PGP_SHORT_KEYID_SIZE)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT,
+		       N_("key ID must have at least %d hexadecimal digits"),
+		       2 * GRUB_PGP_SHORT_KEYID_SIZE);
+
+  /*
+   * Short key IDs are easy to forge, so refuse an ID that matches more than
+   * one key rather than remove the wrong one.
+   */
+  for (pkey = &grub_pk_trusted; *pkey; pkey = &((*pkey)->next))
+    for (sk = (*pkey)->subkeys; sk; sk = sk->next)
+      {
+	if (!is_keyid_match (sk, id, id_len))
+	  continue;
+	if (match_len != 0 && !has_fingerprint (sk, match, match_len))
+	  return grub_error (GRUB_ERR_BAD_ARGUMENT,
+			     N_("key ID %s matches more than one trusted key; "
+				"use the full fingerprint"), id);
+	match_len = sk->fingerprint_len;
+	grub_memcpy (match, sk->fingerprint, match_len);
+      }
+
+  if (match_len == 0)
+    return grub_error (GRUB_ERR_BAD_SIGNATURE,
+		       N_("public key %s not found"), id);
+
+  /*
+   * Remove every trusted key file holding the key, with all its keys, in
+   * case the same key was trusted more than once.
+   */
+  pkey = &grub_pk_trusted;
+  while (*pkey)
+    {
+      struct grub_public_key *next = (*pkey)->next;
+
       for (sk = (*pkey)->subkeys; sk; sk = sk->next)
-	if (grub_memcmp ((grub_uint8_t *) sk->fingerprint + GRUB_PGP_SHORT_KEYID_OFFSET,
-			 &keyid_be, GRUB_PGP_SHORT_KEYID_SIZE) == 0)
+	if (has_fingerprint (sk, match, match_len))
 	  break;
-      if (!sk)
-	continue;
-      next = (*pkey)->next;
+      if (sk == NULL)
+	{
+	  pkey = &((*pkey)->next);
+	  continue;
+	}
       free_pk (*pkey);
       *pkey = next;
-      return GRUB_ERR_NONE;
     }
-  /* TRANSLATORS: %08x is 32-bit key id.  */
-  return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("public key %08x not found"), keyid);
+
+  return GRUB_ERR_NONE;
 }
 
 static grub_err_t
@@ -1067,6 +1554,9 @@ GRUB_MOD_INIT(pgp)
     pk = grub_load_public_key (&pseudo_file);
     if (!pk)
       grub_fatal ("error loading initial key: %s\n", grub_errmsg);
+    /* As for trust: an empty key could never verify a signature.  */
+    if (pk->subkeys == NULL)
+      grub_fatal ("error loading initial key: no supported keys\n");
 
     pk->next = grub_pk_trusted;
     grub_pk_trusted = pk;
