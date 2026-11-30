@@ -2304,6 +2304,14 @@ module = {
 };
 
 module = {
+  name = eddsa_sexp_test;
+  common = tests/eddsa_sexp_test.c;
+
+  cflags = '$(CFLAGS_GCRY) -Wno-redundant-decls';
+  cppflags = '$(CPPFLAGS_GCRY)';
+};
+
+module = {
   name = rsa_sexp_test;
   common = tests/rsa_sexp_test.c;
 
