@@ -26,6 +26,7 @@
 #include <grub/procfs.h>
 
 #include "signatures.h"
+#include "pgp_mldsa_signatures.h"
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
@@ -75,6 +76,25 @@ CREATE_PROC_SIGFILE (hi_pgp_v4_rsa_sign_only_sig, "hi_pgp_v4_rsa_sign_only.sig")
 CREATE_PROC_SIGFILE (hi_pgp_v4_md5_sig, "hi_pgp_v4_md5.sig");
 CREATE_PROC_SIGFILE (pgp_v4_collide_a_pub, "pgp_v4_collide_a.pub");
 CREATE_PROC_SIGFILE (pgp_v4_collide_b_pub, "pgp_v4_collide_b.pub");
+CREATE_PROC_SIGFILE (pgp_mldsa65_ed25519_pub, "pgp_mldsa65_ed25519.pub");
+CREATE_PROC_SIGFILE (pgp_mldsa65_ed25519_bad_len_pub,
+		     "pgp_mldsa65_ed25519_bad_len.pub");
+CREATE_PROC_SIGFILE (pgp_v4_mldsa65_ed25519_pub, "pgp_v4_mldsa65_ed25519.pub");
+CREATE_PROC_SIGFILE (hi_mldsa65_ed25519_sig, "hi_mldsa65_ed25519.sig");
+CREATE_PROC_SIGFILE (hi_mldsa65_ed25519_bad_eddsa_sig,
+		     "hi_mldsa65_ed25519_bad_eddsa.sig");
+CREATE_PROC_SIGFILE (hi_mldsa65_ed25519_bad_mldsa_sig,
+		     "hi_mldsa65_ed25519_bad_mldsa.sig");
+CREATE_PROC_SIGFILE (hi_mldsa65_ed25519_eddsa_only_sig,
+		     "hi_mldsa65_ed25519_eddsa_only.sig");
+CREATE_PROC_SIGFILE (hi_mldsa65_ed25519_native_eddsa_sig,
+		     "hi_mldsa65_ed25519_native_eddsa.sig");
+CREATE_PROC_SIGFILE (hi_mldsa65_ed25519_sha224_sig,
+		     "hi_mldsa65_ed25519_sha224.sig");
+CREATE_PROC_SIGFILE (hi_mldsa65_ed25519_claim_rsa_sig,
+		     "hi_mldsa65_ed25519_claim_rsa.sig");
+CREATE_PROC_SIGFILE (hi_pgp_v4_mldsa65_ed25519_sig,
+		     "hi_pgp_v4_mldsa65_ed25519.sig");
 
 /*
  * Identifiers of the keys in signatures.h, as printed by
@@ -96,6 +116,12 @@ CREATE_PROC_SIGFILE (pgp_v4_collide_b_pub, "pgp_v4_collide_b.pub");
   "df4a", "2eda", "68c9", "0b5d", "177e"
 #define PGP_V4_COLLIDE_SHORT_KEYID	"6377f6b3"
 #define PGP_V4_COLLIDE_A_KEYID		"3170c8a66377f6b3"
+
+/*
+ * Short key ID of the ML-DSA-65+Ed25519 signing subkey in
+ * pgp_mldsa65_ed25519_pub, as printed by gen_pgp_mldsa_testdata.py.
+ */
+#define PGP_MLDSA65_ED25519_SHORT_KEYID	"9698b61d"
 
 static struct grub_procfs_entry *pgp_v6_entries[] =
   {
@@ -121,6 +147,21 @@ static struct grub_procfs_entry *pgp_v6_entries[] =
     &hi_pgp_v4_md5_sig_entry,
     &pgp_v4_collide_a_pub_entry,
     &pgp_v4_collide_b_pub_entry,
+  };
+
+static struct grub_procfs_entry *pgp_mldsa_entries[] =
+  {
+    &pgp_mldsa65_ed25519_pub_entry,
+    &pgp_mldsa65_ed25519_bad_len_pub_entry,
+    &pgp_v4_mldsa65_ed25519_pub_entry,
+    &hi_mldsa65_ed25519_sig_entry,
+    &hi_mldsa65_ed25519_bad_eddsa_sig_entry,
+    &hi_mldsa65_ed25519_bad_mldsa_sig_entry,
+    &hi_mldsa65_ed25519_eddsa_only_sig_entry,
+    &hi_mldsa65_ed25519_native_eddsa_sig_entry,
+    &hi_mldsa65_ed25519_sha224_sig_entry,
+    &hi_mldsa65_ed25519_claim_rsa_sig_entry,
+    &hi_pgp_v4_mldsa65_ed25519_sig_entry,
   };
 
 static char *
@@ -385,6 +426,84 @@ pgp_v6_test (void)
   for (i = 0; i < ARRAY_SIZE (pgp_v6_entries); i++)
     grub_procfs_unregister (pgp_v6_entries[i]);
 }
+
+/* Composite ML-DSA-65+Ed25519 keys and signatures (RFC 9980).  */
+static void
+pgp_mldsa_test (void)
+{
+  char *trust_args[] = { (char *) "--skip-sig",
+			 (char *) "(proc)/pgp_mldsa65_ed25519.pub", NULL };
+  char *trust_v4_args[] = { (char *) "--skip-sig",
+			    (char *) "(proc)/pgp_v4_mldsa65_ed25519.pub",
+			    NULL };
+  char *distrust_args[] = { (char *) PGP_MLDSA65_ED25519_SHORT_KEYID, NULL };
+  grub_size_t i;
+
+  for (i = 0; i < ARRAY_SIZE (pgp_mldsa_entries); i++)
+    grub_procfs_register (pgp_mldsa_entries[i]->name, pgp_mldsa_entries[i]);
+
+  /*
+   * A signature made by sq, with the key packets of the sq certificate.  The
+   * certificate also has an ML-KEM-768+X25519 subkey, which is skipped.
+   */
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa65_ed25519.sig",
+	     "(proc)/pgp_mldsa65_ed25519.pub", GRUB_ERR_NONE);
+  do_verify ("(proc)/hj", "(proc)/hi_mldsa65_ed25519.sig",
+	     "(proc)/pgp_mldsa65_ed25519.pub", GRUB_ERR_BAD_SIGNATURE);
+
+  /* Both component signatures must be valid (RFC 9980, section 5.2.3).  */
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa65_ed25519_bad_eddsa.sig",
+	     "(proc)/pgp_mldsa65_ed25519.pub", GRUB_ERR_BAD_SIGNATURE);
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa65_ed25519_bad_mldsa.sig",
+	     "(proc)/pgp_mldsa65_ed25519.pub", GRUB_ERR_BAD_SIGNATURE);
+
+  /*
+   * The Ed25519 component never verifies on its own: not as a composite
+   * signature without the ML-DSA component, and not as a native Ed25519
+   * signature, even one made with the composite key's Ed25519 secret key.
+   */
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa65_ed25519_eddsa_only.sig",
+	     "(proc)/pgp_mldsa65_ed25519.pub", GRUB_ERR_BAD_SIGNATURE);
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa65_ed25519_native_eddsa.sig",
+	     "(proc)/pgp_mldsa65_ed25519.pub", GRUB_ERR_BAD_SIGNATURE);
+
+  /* The digest must be at least 256 bits (RFC 9980, section 5.3.1).  */
+  do_verify_msg ("(proc)/hi", "(proc)/hi_mldsa65_ed25519_sha224.sig",
+		 "(proc)/pgp_mldsa65_ed25519.pub", GRUB_ERR_BAD_SIGNATURE,
+		 "too short");
+
+  /* An RSA signature naming the composite key as issuer.  */
+  do_verify_msg ("(proc)/hi", "(proc)/hi_mldsa65_ed25519_claim_rsa.sig",
+		 "(proc)/pgp_mldsa65_ed25519.pub", GRUB_ERR_BAD_SIGNATURE,
+		 "does not match key algorithm");
+
+  /* Composite key material has a fixed length.  */
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa65_ed25519.sig",
+	     "(proc)/pgp_mldsa65_ed25519_bad_len.pub", GRUB_ERR_BAD_SIGNATURE);
+
+  /* Composite keys and signatures are v6 only (RFC 9980, section 5.3).  */
+  do_cmd ("trust", 2, trust_v4_args, GRUB_ERR_BAD_FILE_TYPE,
+	  "no supported keys");
+  do_verify ("(proc)/hi", "(proc)/hi_pgp_v4_mldsa65_ed25519.sig",
+	     "(proc)/pgp_v4_mldsa65_ed25519.pub", GRUB_ERR_BAD_SIGNATURE);
+
+  /*
+   * Trusted key store, as used by check_signatures=enforce: the native
+   * Ed25519 signature is still rejected while the composite key is trusted.
+   */
+  do_cmd ("trust", 2, trust_args, GRUB_ERR_NONE, NULL);
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa65_ed25519.sig", NULL,
+	     GRUB_ERR_NONE);
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa65_ed25519_native_eddsa.sig", NULL,
+	     GRUB_ERR_BAD_SIGNATURE);
+  do_cmd ("distrust", 1, distrust_args, GRUB_ERR_NONE, NULL);
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa65_ed25519.sig", NULL,
+	     GRUB_ERR_BAD_SIGNATURE);
+
+  for (i = 0; i < ARRAY_SIZE (pgp_mldsa_entries); i++)
+    grub_procfs_unregister (pgp_mldsa_entries[i]);
+}
+
 static void
 signature_test (void)
 {
@@ -428,6 +547,7 @@ signature_test (void)
              GRUB_ERR_BAD_FILE_TYPE);
 
   pgp_v6_test ();
+  pgp_mldsa_test ();
 
   grub_procfs_unregister (&hi);
   grub_procfs_unregister (&hj);

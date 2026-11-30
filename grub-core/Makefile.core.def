@@ -2342,6 +2342,7 @@ module = {
   name = signature_test;
   common = tests/signature_test.c;
   common = tests/signatures.h;
+  common = tests/pgp_mldsa_signatures.h;
 };
 
 module = {
