@@ -346,16 +346,6 @@ grub_gfxmenu_view_draw (grub_gfxmenu_view_t view)
 
   init_background (view);
 
-  /* Clear the screen; there may be garbage left over in video memory. */
-  grub_video_fill_rect (grub_video_map_rgb (0, 0, 0),
-                        view->screen.x, view->screen.y,
-                        view->screen.width, view->screen.height);
-  grub_video_swap_buffers ();
-  if (view->double_repaint)
-    grub_video_fill_rect (grub_video_map_rgb (0, 0, 0),
-			  view->screen.x, view->screen.y,
-			  view->screen.width, view->screen.height);
-
   refresh_menu_components (view);
   update_menu_components (view);
 
@@ -364,6 +354,7 @@ grub_gfxmenu_view_draw (grub_gfxmenu_view_t view)
   grub_video_swap_buffers ();
   if (view->double_repaint)
     {
+      grub_video_set_viewport (0, 0, view->screen.width, view->screen.height);
       grub_video_set_area_status (GRUB_VIDEO_AREA_DISABLED);
       grub_gfxmenu_view_redraw (view, &view->screen);
     }
