@@ -1,0 +1,295 @@
+diff --git a/grub-core/lib/libgcrypt-grub/mpi/ec.c b/grub-core/lib/libgcrypt-grub/mpi/ec.c
+--- a/grub-core/lib/libgcrypt-grub/mpi/ec.c
++++ b/grub-core/lib/libgcrypt-grub/mpi/ec.c
+@@ -39,51 +39,6 @@
+ #define point_free(a)  _gcry_mpi_point_free_parts ((a))
+ 
+ 
+-/* Print a point using the log functions.  If CTX is not NULL affine
+-   coordinates will be printed.  */
+-void
+-_gcry_mpi_point_log (const char *name, mpi_point_t point, mpi_ec_t ctx)
+-{
+-  gcry_mpi_t x, y;
+-  char buf[100];
+-
+-  if (!point)
+-    {
+-      snprintf (buf, sizeof buf - 1, "%s.*", name);
+-      log_mpidump (buf, NULL);
+-      return;
+-    }
+-  snprintf (buf, sizeof buf - 1, "%s.X", name);
+-
+-  if (ctx)
+-    {
+-      x = mpi_new (ctx->nbits);
+-      y = mpi_new (ctx->nbits);
+-    }
+-  if (!ctx || _gcry_mpi_ec_get_affine (x, y, point, ctx))
+-    {
+-      log_mpidump (buf, point->x);
+-      buf[strlen(buf)-1] = 'Y';
+-      log_mpidump (buf, point->y);
+-      buf[strlen(buf)-1] = 'Z';
+-      log_mpidump (buf, point->z);
+-    }
+-  else
+-    {
+-      buf[strlen(buf)-1] = 'x';
+-      log_mpidump (buf, x);
+-      buf[strlen(buf)-1] = 'y';
+-      log_mpidump (buf, y);
+-
+-    }
+-  if (ctx)
+-    {
+-      _gcry_mpi_release (x);
+-      _gcry_mpi_release (y);
+-    }
+-}
+-
+-
+ /* Create a new point option.  NBITS gives the size in bits of one
+    coordinate; it is only used to pre-allocate some resources and
+    might also be passed as 0 to use a default value.  */
+@@ -420,9 +375,7 @@
+ {
+   if (!mpi_invm (x, a, ctx->p))
+     {
+-      log_error ("ec_invm: inverse does not exist:\n");
+-      log_mpidump ("  a", a);
+-      log_mpidump ("  p", ctx->p);
++      log_error ("ec_invm: inverse does not exist\n");
+     }
+ }
+ 
+@@ -875,7 +828,7 @@
+ 
+   rc = _gcry_mpi_scan (&val, GCRYMPI_FMT_HEX, string, 0, NULL);
+   if (rc)
+-    log_fatal ("scanning ECC parameter failed: %s\n", gpg_strerror (rc));
++    _gcry_fatal_error (rc, "scanning ECC parameter failed");
+   return val;
+ }
+ 
+@@ -893,12 +846,7 @@
+   static int use_barrett;
+ 
+   if (!use_barrett)
+-    {
+-      if (getenv ("GCRYPT_BARRETT"))
+-        use_barrett = 1;
+-      else
+-        use_barrett = -1;
+-    }
++    use_barrett = -1;
+ 
+   /* Fixme: Do we want to check some constraints? e.g.  a < p  */
+ 
+@@ -954,8 +902,7 @@
+ 	  rc = _gcry_mpi_scan (&f_p, GCRYMPI_FMT_HEX, field_table[i].p, 0,
+ 			       NULL);
+ 	  if (rc)
+-	    log_fatal ("scanning ECC parameter failed: %s\n",
+-		       gpg_strerror (rc));
++	    _gcry_fatal_error (rc, "scanning ECC parameter failed");
+ 	  field_table_mpis[i] = f_p; /* cache */
+ 	}
+       else
+@@ -1251,8 +1198,8 @@
+ 
+         if (y)
+           {
+-            log_fatal ("%s: Getting Y-coordinate on %s is not supported\n",
+-                       "_gcry_mpi_ec_get_affine", "Montgomery");
++            log_bug ("%s: Getting Y-coordinate on %s is not supported\n",
++                     "_gcry_mpi_ec_get_affine", "Montgomery");
+             return -1;
+           }
+       }
+@@ -1476,8 +1423,8 @@
+   (void)result;
+   (void)point;
+   (void)ctx;
+-  log_fatal ("%s: %s not yet supported\n",
+-             "_gcry_mpi_ec_dup_point", "Montgomery");
++  log_bug ("%s: %s not yet supported\n",
++           "_gcry_mpi_ec_dup_point", "Montgomery");
+ }
+ 
+ 
+@@ -1785,8 +1732,8 @@
+   (void)p1;
+   (void)p2;
+   (void)ctx;
+-  log_fatal ("%s: %s not yet supported\n",
+-             "_gcry_mpi_ec_add_points", "Montgomery");
++  log_bug ("%s: %s not yet supported\n",
++           "_gcry_mpi_ec_add_points", "Montgomery");
+ }
+ 
+ 
+@@ -2039,8 +1986,8 @@
+   (void)p1;
+   (void)p2;
+   (void)ctx;
+-  log_fatal ("%s: %s not yet supported\n",
+-             "_gcry_mpi_ec_sub_points", "Weierstrass");
++  log_bug ("%s: %s not yet supported\n",
++           "_gcry_mpi_ec_sub_points", "Weierstrass");
+ }
+ 
+ 
+@@ -2054,8 +2001,8 @@
+   (void)p1;
+   (void)p2;
+   (void)ctx;
+-  log_fatal ("%s: %s not yet supported\n",
+-             "_gcry_mpi_ec_sub_points", "Montgomery");
++  log_bug ("%s: %s not yet supported\n",
++           "_gcry_mpi_ec_sub_points", "Montgomery");
+ }
+ 
+ 
+@@ -2133,8 +2080,8 @@
+ 
+       raw = _gcry_mpi_get_opaque_copy (scalar, &n);
+       if ((n+7)/8 != (pbits+7)/8)
+-        log_fatal ("scalar size (%d) != prime size (%d)\n",
+-                   (n+7)/8, (pbits+7)/8);
++        log_bug ("scalar size (%d) != prime size (%d)\n",
++                 (n+7)/8, (pbits+7)/8);
+ 
+       reverse_buffer (raw, (n+7)/8);
+       if ((pbits % 8))
+diff --git a/grub-core/lib/libgcrypt-grub/mpi/mpiutil.c b/grub-core/lib/libgcrypt-grub/mpi/mpiutil.c
+--- a/grub-core/lib/libgcrypt-grub/mpi/mpiutil.c
++++ b/grub-core/lib/libgcrypt-grub/mpi/mpiutil.c
+@@ -59,6 +59,10 @@
+   int idx;
+   unsigned long value;
+ 
++  /* GRUB initializes the constants on first use; do it only once.  */
++  if (constants[MPI_C_ZERO])
++    return 0;
++
+   for (idx=0; idx < MPI_NUMBER_OF_CONSTANTS; idx++)
+     {
+       switch (idx)
+@@ -823,6 +827,20 @@
+   if ((int)no < 0 || no > MPI_NUMBER_OF_CONSTANTS)
+     log_bug("invalid mpi_const selector %d\n", no);
+   if (!constants[no])
+-    log_bug("MPI subsystem not initialized\n");
++    _gcry_mpi_init ();
+   return constants[no];
+ }
++
++gcry_mpi_t
++_gcry_mpi_get_const (int no)
++{
++  switch (no)
++    {
++    case 1: return _gcry_mpi_const (MPI_C_ONE);
++    case 2: return _gcry_mpi_const (MPI_C_TWO);
++    case 3: return _gcry_mpi_const (MPI_C_THREE);
++    case 4: return _gcry_mpi_const (MPI_C_FOUR);
++    case 8: return _gcry_mpi_const (MPI_C_EIGHT);
++    default: log_bug("unsupported GCRYMPI_CONST_ macro used\n");
++    }
++}
+diff --git a/grub-core/lib/libgcrypt-grub/cipher/ecc-curves.c b/grub-core/lib/libgcrypt-grub/cipher/ecc-curves.c
+--- a/grub-core/lib/libgcrypt-grub/cipher/ecc-curves.c
++++ b/grub-core/lib/libgcrypt-grub/cipher/ecc-curves.c
+@@ -572,7 +572,7 @@
+ 
+   rc = _gcry_mpi_scan (&val, GCRYMPI_FMT_HEX, string, 0, NULL);
+   if (rc)
+-    log_fatal ("scanning ECC parameter failed: %s\n", gpg_strerror (rc));
++    _gcry_fatal_error (rc, "scanning ECC parameter failed");
+   return val;
+ }
+ 
+diff --git a/grub-core/lib/libgcrypt-grub/cipher/ecc-eddsa.c b/grub-core/lib/libgcrypt-grub/cipher/ecc-eddsa.c
+--- a/grub-core/lib/libgcrypt-grub/cipher/ecc-eddsa.c
++++ b/grub-core/lib/libgcrypt-grub/cipher/ecc-eddsa.c
+@@ -52,7 +52,7 @@
+ 
+   rc = _gcry_mpi_scan (&val, GCRYMPI_FMT_HEX, string, 0, NULL);
+   if (rc)
+-    log_fatal ("scanning ECC parameter failed: %s\n", gpg_strerror (rc));
++    _gcry_fatal_error (rc, "scanning ECC parameter failed");
+   return val;
+ }
+ 
+diff --git a/grub-core/lib/libgcrypt-grub/cipher/ecc-misc.c b/grub-core/lib/libgcrypt-grub/cipher/ecc-misc.c
+--- a/grub-core/lib/libgcrypt-grub/cipher/ecc-misc.c
++++ b/grub-core/lib/libgcrypt-grub/cipher/ecc-misc.c
+@@ -117,7 +117,7 @@
+   ptr = buf+1;
+   rc = _gcry_mpi_print (GCRYMPI_FMT_USG, ptr, pbytes, &n, x);
+   if (rc)
+-    log_fatal ("mpi_print failed: %s\n", gpg_strerror (rc));
++    _gcry_fatal_error (rc, "mpi_print failed");
+   if (n < pbytes)
+     {
+       memmove (ptr+(pbytes-n), ptr, n);
+@@ -126,7 +126,7 @@
+   ptr += pbytes;
+   rc = _gcry_mpi_print (GCRYMPI_FMT_USG, ptr, pbytes, &n, y);
+   if (rc)
+-    log_fatal ("mpi_print failed: %s\n", gpg_strerror (rc));
++    _gcry_fatal_error (rc, "mpi_print failed");
+   if (n < pbytes)
+     {
+       memmove (ptr+(pbytes-n), ptr, n);
+diff --git a/grub-core/lib/libgcrypt-grub/src/context.c b/grub-core/lib/libgcrypt-grub/src/context.c
+--- a/grub-core/lib/libgcrypt-grub/src/context.c
++++ b/grub-core/lib/libgcrypt-grub/src/context.c
+@@ -93,14 +93,14 @@
+ _gcry_ctx_get_pointer (gcry_ctx_t ctx, int type)
+ {
+   if (!ctx || memcmp (ctx->magic, CTX_MAGIC, CTX_MAGIC_LEN))
+-    log_fatal ("bad pointer %p passed to _gcry_ctx_get_pointer\n", ctx);
++    log_bug ("bad pointer %p passed to _gcry_ctx_get_pointer\n", ctx);
+ 
+   if (type == 0)
+     return ctx->next;
+ 
+   if (ctx->type != type)
+-    log_fatal ("wrong context type %d request for context %p of type %d\n",
+-               type, ctx, ctx->type);
++    log_bug ("wrong context type %d request for context %p of type %d\n",
++             type, ctx, ctx->type);
+   return &ctx->u;
+ }
+ 
+@@ -117,7 +117,7 @@
+   if (!ctx)
+     return NULL;
+   if (memcmp (ctx->magic, CTX_MAGIC, CTX_MAGIC_LEN))
+-    log_fatal ("bad pointer %p passed to _gcry_ctx_get_pointer\n", ctx);
++    log_bug ("bad pointer %p passed to _gcry_ctx_get_pointer\n", ctx);
+   if (ctx->type != type)
+     return NULL;
+   return &ctx->u;
+@@ -134,15 +134,15 @@
+   if (!ctx)
+     return;
+   if (memcmp (ctx->magic, CTX_MAGIC, CTX_MAGIC_LEN))
+-    log_fatal ("bad pointer %p passed to gcry_ctx_relase\n", ctx);
++    log_bug ("bad pointer %p passed to gcry_ctx_relase\n", ctx);
+   switch (ctx->type)
+     {
+     case CONTEXT_TYPE_EC:
+     case CONTEXT_TYPE_SINGLE_DATA:
+       break;
+     default:
+-      log_fatal ("bad context type %d detected in gcry_ctx_relase\n",
+-                 ctx->type);
++      log_bug ("bad context type %d detected in gcry_ctx_relase\n",
++               ctx->type);
+       break;
+     }
+   if (ctx->deinit)

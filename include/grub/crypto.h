@@ -96,6 +96,12 @@ typedef enum
     GPG_ERR_EINVAL,
     GPG_ERR_INV_STATE,
     GPG_ERR_BAD_PUBKEY,
+    GPG_ERR_BROKEN_PUBKEY,
+    GPG_ERR_NO_SECKEY,
+    GPG_ERR_BAD_CRYPT_CTX,
+    GPG_ERR_UNKNOWN_CURVE,
+    GPG_ERR_UNKNOWN_NAME,
+    GPG_ERR_BUG,
   } gpg_err_code_t;
 typedef gpg_err_code_t gpg_error_t;
 typedef gpg_error_t gcry_error_t;
@@ -296,6 +302,11 @@ typedef struct gcry_sexp *gcry_sexp_t;
 #define PUBKEY_FLAG_PREHASH        (1 << 17)
 #define PUBKEY_FLAG_BYTE_STRING    (1 << 18)
 #define PUBKEY_FLAG_NO_PREFIX      (1 << 19)
+/*
+ * The internal flag to select least leak implementation for ECC.
+ * It needs to be a distinct value not covered by PUBKEY_* above.
+ */
+#define GCRYECC_FLAG_LEAST_LEAK    (1 << 30)
 
 enum pk_operation
   {
@@ -511,8 +522,7 @@ void
 grub_md_unregister (gcry_md_spec_t *cipher);
 
 extern struct gcry_pk_spec *grub_crypto_pk_dsa;
-extern struct gcry_pk_spec *grub_crypto_pk_ecdsa;
-extern struct gcry_pk_spec *grub_crypto_pk_ecdh;
+extern struct gcry_pk_spec *grub_crypto_pk_ecc;
 extern struct gcry_pk_spec *grub_crypto_pk_mldsa;
 extern struct gcry_pk_spec *grub_crypto_pk_rsa;
 
