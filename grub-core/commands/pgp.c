@@ -24,12 +24,14 @@
  * GRUB opens must have a valid FILE.sig made by a trusted key.  Trusted keys
  * are embedded with grub-mkimage --pubkey or added with "trust".
  *
- * Standards: RFC 4880 (OpenPGP, v4 keys and signatures) and RFC 9580
- * (OpenPGP, adds v6 keys and signatures).
+ * Standards: RFC 4880 (OpenPGP, v4 keys and signatures), RFC 9580
+ * (OpenPGP, adds v6 keys and signatures) and RFC 9980 (post-quantum
+ * algorithms in OpenPGP).
  *
  * Supported: binary (unarmored) v4 and v6 keys and binary-document
- * signatures (type 0x00); RSA, and DSA for v4 only; SHA2 and SHA3-256/512
- * hashes.  Keys with other algorithms are skipped.
+ * signatures (type 0x00); RSA, DSA for v4 only, and composite
+ * ML-DSA-65+Ed25519 for v6 only; SHA2 and SHA3-256/512 hashes.  Keys with
+ * other algorithms, including native EdDSA, are skipped.
  *
  * Known limitations:
  *  - Certificates are not validated: binding signatures, key flags,
@@ -115,10 +117,11 @@ static const struct grub_arg_option options[] =
 /* Signature types (RFC 4880, section 5.2.1).  */
 #define GRUB_PGP_SIG_TYPE_BINARY	0x00
 
-/* Public-key algorithms (RFC 4880, section 9.1).  */
+/* Public-key algorithms (RFC 4880, section 9.1, and RFC 9980, section 11).  */
 #define GRUB_PGP_PK_RSA			1
 #define GRUB_PGP_PK_RSA_SIGN		3
 #define GRUB_PGP_PK_DSA			17
+#define GRUB_PGP_PK_MLDSA65_ED25519	30
 
 /* Hash algorithms (RFC 9580, section 9.5).  */
 #define GRUB_PGP_HASH_MD5		1
@@ -306,6 +309,38 @@ struct signature_header
   grub_uint8_t hash;
 } GRUB_PACKED;
 
+/*
+ * Composite ML-DSA + EdDSA algorithms (RFC 9980, section 5.3).  The key and
+ * signature material are fixed-length octet strings: the EdDSA component
+ * followed by the ML-DSA component.  Both components sign the same digest,
+ * and a signature is valid only if both component signatures are.
+ */
+struct pgp_composite
+{
+  /* libgcrypt curve name and PureEdDSA hash of the EdDSA component.  */
+  const char *eddsa_curve;
+  const char *eddsa_hash;
+  grub_size_t eddsa_pub_len;
+  grub_size_t eddsa_sig_len;
+  /* libgcrypt name of the ML-DSA parameter set.  */
+  const char *mldsa_name;
+  grub_size_t mldsa_pub_len;
+  grub_size_t mldsa_sig_len;
+};
+
+static const struct pgp_composite pgp_mldsa65_ed25519 =
+  { "Ed25519", "sha512", 32, 64, "dilithium3", 1952, 3309 };
+
+/*
+ * Composite signatures must use a digest of at least 256 bits
+ * (RFC 9980, section 5.3.1).
+ */
+#define GRUB_PGP_COMPOSITE_MIN_DIGEST_SIZE	32
+
+/* Packet versions an algorithm may be used with, for pkalgos[].versions.  */
+#define GRUB_PGP_ALLOW_V4	(1 << 0)
+#define GRUB_PGP_ALLOW_V6	(1 << 1)
+
 struct
 {
   const char *name;
@@ -316,20 +351,55 @@ struct
   struct gcry_pk_spec **algo;
   const char *padding;
   const char *module;
-  /* Whether v6 keys and signatures may use this algorithm.  */
-  int v6_allowed;
+  /* GRUB_PGP_ALLOW_* flags.  */
+  int versions;
+  /* For composite algorithms, which have no MPIs, the components.  */
+  const struct pgp_composite *composite;
 } pkalgos[] =
   {
-    [GRUB_PGP_PK_RSA] = { "rsa", "(sig-val (rsa (s %M)))", 1,
-			  "(public-key (rsa (n %M) (e %M)))",
-			  2, &grub_crypto_pk_rsa, "pkcs1", "gcry_rsa", 1 },
-    [GRUB_PGP_PK_RSA_SIGN] = { "rsa", "(sig-val (rsa (s %M)))", 1,
-			       "(public-key (rsa (n %M) (e %M)))",
-			       2, &grub_crypto_pk_rsa, "pkcs1", "gcry_rsa", 1 },
+    [GRUB_PGP_PK_RSA] = {
+      .name = "rsa",
+      .sigsexp = "(sig-val (rsa (s %M)))",
+      .nmpisig = 1,
+      .pubsexp = "(public-key (rsa (n %M) (e %M)))",
+      .nmpipub = 2,
+      .algo = &grub_crypto_pk_rsa,
+      .padding = "pkcs1",
+      .module = "gcry_rsa",
+      .versions = GRUB_PGP_ALLOW_V4 | GRUB_PGP_ALLOW_V6
+    },
+    [GRUB_PGP_PK_RSA_SIGN] = {
+      .name = "rsa",
+      .sigsexp = "(sig-val (rsa (s %M)))",
+      .nmpisig = 1,
+      .pubsexp = "(public-key (rsa (n %M) (e %M)))",
+      .nmpipub = 2,
+      .algo = &grub_crypto_pk_rsa,
+      .padding = "pkcs1",
+      .module = "gcry_rsa",
+      .versions = GRUB_PGP_ALLOW_V4 | GRUB_PGP_ALLOW_V6
+    },
     /* RFC 9580, section 12.5: DSA is deprecated; accepted for v4 only.  */
-    [GRUB_PGP_PK_DSA] = { "dsa", "(sig-val (dsa (r %M) (s %M)))", 2,
-			  "(public-key (dsa (p %M) (q %M) (g %M) (y %M)))",
-			  4, &grub_crypto_pk_dsa, "raw", "gcry_dsa", 0 }
+    [GRUB_PGP_PK_DSA] = {
+      .name = "dsa",
+      .sigsexp = "(sig-val (dsa (r %M) (s %M)))",
+      .nmpisig = 2,
+      .pubsexp = "(public-key (dsa (p %M) (q %M) (g %M) (y %M)))",
+      .nmpipub = 4,
+      .algo = &grub_crypto_pk_dsa,
+      .padding = "raw",
+      .module = "gcry_dsa",
+      .versions = GRUB_PGP_ALLOW_V4
+    },
+    /*
+     * RFC 9980, section 5.3: v6 only.  Native EdDSA algorithms are not
+     * supported, so the Ed25519 component never verifies on its own.
+     */
+    [GRUB_PGP_PK_MLDSA65_ED25519] = {
+      .name = "mldsa65-ed25519",
+      .versions = GRUB_PGP_ALLOW_V6,
+      .composite = &pgp_mldsa65_ed25519
+    }
   };
 
 /*
@@ -341,9 +411,9 @@ is_pkalgo_supported (grub_uint8_t pk, grub_uint8_t version)
 {
   if (pk >= ARRAY_SIZE (pkalgos) || pkalgos[pk].name == NULL)
     return 0;
-  if (version == GRUB_PGP_VERSION_6 && !pkalgos[pk].v6_allowed)
-    return 0;
-  return 1;
+  if (version == GRUB_PGP_VERSION_4)
+    return (pkalgos[pk].versions & GRUB_PGP_ALLOW_V4) != 0;
+  return (pkalgos[pk].versions & GRUB_PGP_ALLOW_V6) != 0;
 }
 
 /*
@@ -377,6 +447,9 @@ struct grub_public_subkey
   grub_uint8_t fingerprint[GRUB_PGP_MAX_FINGERPRINT_SIZE];
   grub_size_t fingerprint_len;
   gcry_mpi_t mpis[GRUB_PGP_MAX_MPIS];
+  /* Key material of composite algorithms, which have no MPIs.  */
+  grub_uint8_t *material;
+  grub_size_t material_len;
 };
 
 /*
@@ -399,6 +472,7 @@ free_subkey (struct grub_public_subkey *sk)
   for (i = 0; i < ARRAY_SIZE (sk->mpis); i++)
     if (sk->mpis[i])
       _gcry_mpi_release (sk->mpis[i]);
+  grub_free (sk->material);
   grub_free (sk);
 }
 
@@ -600,6 +674,33 @@ grub_load_public_key (grub_file_t f)
       if (v == GRUB_PGP_VERSION_6)
 	fpr_md->write (fingerprint_context, &material_len_be,
 		       sizeof (material_len_be));
+
+      /*
+       * Composite key material is a fixed-length octet string.  Composite
+       * algorithms are v6 only, so material_len has been read.
+       */
+      if (pkalgos[pk].composite != NULL)
+	{
+	  const struct pgp_composite *c = pkalgos[pk].composite;
+
+	  if (material_len != c->eddsa_pub_len + c->mldsa_pub_len)
+	    {
+	      grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+	      goto fail;
+	    }
+	  sk->material = grub_malloc (material_len);
+	  if (sk->material == NULL)
+	    goto fail;
+	  if (grub_file_read (f, sk->material, material_len)
+	      != (grub_ssize_t) material_len)
+	    {
+	      grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+	      goto fail;
+	    }
+	  sk->material_len = material_len;
+	  fpr_md->write (fingerprint_context, sk->material, material_len);
+	  material_read = material_len;
+	}
 
       for (i = 0; i < pkalgos[pk].nmpipub; i++)
 	{
@@ -891,6 +992,12 @@ grub_verify_signature_init (struct grub_pubkey_context *ctxt, grub_file_t sig)
   if (!ctxt->hash)
     return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("hash `%d' not loaded"), h);
 
+  if (pkalgos[pk].composite != NULL
+      && ctxt->hash->mdlen < GRUB_PGP_COMPOSITE_MIN_DIGEST_SIZE)
+    return grub_error (GRUB_ERR_BAD_SIGNATURE,
+		       N_("hash `%d' is too short for public-key algorithm %d"),
+		       h, pk);
+
   /*
    * Read the rest of the packet up to the signature material now.  V6
    * signatures hash the salt before the signed data, and the salt comes
@@ -968,11 +1075,96 @@ grub_pubkey_write (void *ctxt_, void *buf, grub_size_t size)
   return GRUB_ERR_NONE;
 }
 
+/* Load module NAME if *SPEC is not set yet, and return whether it is set.  */
+static int
+load_pk_module (struct gcry_pk_spec **spec, const char *name)
+{
+  if (*spec == NULL)
+    {
+      grub_dl_load (name);
+      grub_errno = GRUB_ERR_NONE;
+    }
+  if (*spec == NULL)
+    {
+      grub_error (GRUB_ERR_BAD_SIGNATURE, N_("module `%s' isn't loaded"),
+		  name);
+      return 0;
+    }
+  return 1;
+}
+
+/*
+ * Verify composite signature material SIG, made over DIGEST, with key SK
+ * (RFC 9980, section 5.2.3).  Both component signatures must be valid.
+ */
+static grub_err_t
+verify_composite (const struct pgp_composite *c,
+		  const struct grub_public_subkey *sk, const grub_uint8_t *sig,
+		  const grub_uint8_t *digest, grub_size_t digest_len)
+{
+  const grub_uint8_t *eddsa_pub = sk->material;
+  const grub_uint8_t *mldsa_pub = sk->material + c->eddsa_pub_len;
+  const grub_uint8_t *eddsa_sig = sig;
+  const grub_uint8_t *mldsa_sig = sig + c->eddsa_sig_len;
+  /* An EdDSA signature is R followed by S, of equal size.  */
+  int half = c->eddsa_sig_len / 2;
+  gcry_sexp_t s_pub = NULL, s_sig = NULL, s_data = NULL;
+  grub_size_t errof;
+  grub_err_t err = GRUB_ERR_BAD_SIGNATURE;
+
+  if (sk->material == NULL
+      || sk->material_len != c->eddsa_pub_len + c->mldsa_pub_len)
+    return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
+
+  if (!load_pk_module (&grub_crypto_pk_ecc, "gcry_ecc")
+      || !load_pk_module (&grub_crypto_pk_mldsa, "gcry_pubkey_dilithium"))
+    return grub_errno;
+  if (grub_crypto_pk_mldsa->raw_verify == NULL)
+    return grub_error (GRUB_ERR_BUG, "ML-DSA raw verify is not available");
+
+  /* PureEdDSA over the digest, with an empty context (section 5.1.1).  */
+  if (_gcry_sexp_build (&s_pub, &errof,
+			"(public-key (ecc (curve %s) (flags eddsa) (q %b)))",
+			c->eddsa_curve, (int) c->eddsa_pub_len, eddsa_pub)
+      || _gcry_sexp_build (&s_sig, &errof, "(sig-val (eddsa (r %b) (s %b)))",
+			   half, eddsa_sig, half, eddsa_sig + half)
+      || _gcry_sexp_build (&s_data, &errof,
+			   "(data (flags eddsa) (hash-algo %s) (value %b))",
+			   c->eddsa_hash, (int) digest_len, digest)
+      || grub_crypto_pk_ecc->verify (s_sig, s_data, s_pub))
+    goto out;
+
+  _gcry_sexp_release (s_pub);
+  _gcry_sexp_release (s_sig);
+  s_pub = s_sig = NULL;
+
+  /*
+   * Pure ML-DSA over the digest, with an empty context (section 5.1.2).
+   * raw_verify uses the empty context string when the context is NULL.
+   */
+  if (_gcry_sexp_build (&s_pub, &errof, "(%s (p %b))", c->mldsa_name,
+			(int) c->mldsa_pub_len, mldsa_pub)
+      || _gcry_sexp_build (&s_sig, &errof, "(sig-val (%s (s %b)))",
+			   c->mldsa_name, (int) c->mldsa_sig_len, mldsa_sig)
+      || grub_crypto_pk_mldsa->raw_verify (s_sig, s_pub, digest, digest_len,
+					   NULL, 0))
+    goto out;
+
+  err = GRUB_ERR_NONE;
+
+ out:
+  _gcry_sexp_release (s_pub);
+  _gcry_sexp_release (s_sig);
+  _gcry_sexp_release (s_data);
+  return err;
+}
+
 static grub_err_t
 grub_verify_signature_real (struct grub_pubkey_context *ctxt,
 			    struct grub_public_key *pkey)
 {
   gcry_mpi_t mpis[GRUB_PGP_MAX_MPIS] = {NULL};
+  grub_uint8_t *sig_material = NULL;
   gcry_sexp_t hsexp = NULL, pubkey = NULL, sig = NULL;
   grub_size_t errof;
   grub_uint8_t pk = ctxt->hdr.pkeyalgo;
@@ -1050,6 +1242,20 @@ grub_verify_signature_real (struct grub_pubkey_context *ctxt,
       grub_dprintf ("crypt", "alive\n");
     }
 
+  /* Composite signature material is a fixed-length octet string.  */
+  if (pkalgos[pk].composite != NULL)
+    {
+      const struct pgp_composite *c = pkalgos[pk].composite;
+      grub_size_t sig_len = c->eddsa_sig_len + c->mldsa_sig_len;
+
+      sig_material = grub_malloc (sig_len);
+      if (sig_material == NULL)
+	goto fail;
+      if (grub_file_read (ctxt->sig, sig_material, sig_len)
+	  != (grub_ssize_t) sig_len)
+	goto fail;
+    }
+
   if (pkey)
     sk = grub_crypto_pk_locate_subkey (ctxt->keyid, pkey);
   else
@@ -1078,18 +1284,16 @@ grub_verify_signature_real (struct grub_pubkey_context *ctxt,
       goto fail;
     }
 
-  if (!*pkalgos[pk].algo)
+  if (pkalgos[pk].composite != NULL)
     {
-      grub_dl_load (pkalgos[pk].module);
-      grub_errno = GRUB_ERR_NONE;
+      if (verify_composite (pkalgos[pk].composite, sk, sig_material, hval,
+			    ctxt->hash->mdlen) != GRUB_ERR_NONE)
+	goto fail;
+      goto verified;
     }
 
-  if (!*pkalgos[pk].algo)
-    {
-      grub_error (GRUB_ERR_BAD_SIGNATURE, N_("module `%s' isn't loaded"),
-		  pkalgos[pk].module);
-      goto fail;
-    }
+  if (!load_pk_module (pkalgos[pk].algo, pkalgos[pk].module))
+    goto fail;
 
   if(_gcry_sexp_build(&hsexp, &errof, "(data (flags %s) (hash %s %b))", pkalgos[pk].padding, ctxt->hash->name, ctxt->hash->mdlen, hval))
     goto fail;
@@ -1107,11 +1311,13 @@ grub_verify_signature_real (struct grub_pubkey_context *ctxt,
   if ((*pkalgos[pk].algo)->verify (sig, hsexp, pubkey))
     goto fail;
 
+ verified:
   for (i = 0; i < pkalgos[pk].nmpisig; i++)
     _gcry_mpi_release (mpis[i]);
   _gcry_sexp_release (sig);
   _gcry_sexp_release (hsexp);
   _gcry_sexp_release (pubkey);
+  grub_free (sig_material);
   grub_free (readbuf);
 
   return GRUB_ERR_NONE;
@@ -1122,6 +1328,7 @@ grub_verify_signature_real (struct grub_pubkey_context *ctxt,
   _gcry_sexp_release (sig);
   _gcry_sexp_release (hsexp);
   _gcry_sexp_release (pubkey);
+  grub_free (sig_material);
   grub_free (readbuf);
   if (!grub_errno)
     return grub_error (GRUB_ERR_BAD_SIGNATURE, N_("bad signature"));
