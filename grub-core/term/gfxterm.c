@@ -114,6 +114,7 @@ static struct grub_video_render_target *render_target;
 void (*grub_gfxterm_decorator_hook) (void) = NULL;
 static struct grub_gfxterm_window window;
 static struct grub_virtual_screen virtual_screen;
+static int menu_covers_window;
 static int repaint_scheduled = 0;
 static int repaint_was_scheduled = 0;
 
@@ -288,6 +289,12 @@ grub_virtual_screen_setup (unsigned int x, unsigned int y,
 }
 
 void
+grub_gfxterm_menu_drawn (void)
+{
+  menu_covers_window = 1;
+}
+
+void
 grub_gfxterm_schedule_repaint (void)
 {
   repaint_scheduled = 1;
@@ -299,7 +306,7 @@ grub_gfxterm_set_window (struct grub_video_render_target *target,
 			 int double_repaint,
 			 grub_font_t font, int border_width)
 {
-  /* Clean up any prior instance.  */
+  menu_covers_window = 0;
   destroy_window ();
 
   /* Set the render target.  */
@@ -610,6 +617,7 @@ dirty_region_redraw (void)
     grub_gfxterm_decorator_hook ();
 
   redraw_screen_rect (x, y, width, height);
+  menu_covers_window = 0;
 }
 
 static inline void
@@ -1033,7 +1041,7 @@ grub_virtual_screen_cls (struct grub_term_output *term __attribute__ ((unused)))
 }
 
 static void
-grub_gfxterm_cls (struct grub_term_output *term)
+gfxterm_cls (struct grub_term_output *term, int visible_only)
 {
   grub_video_color_t color;
 
@@ -1047,10 +1055,23 @@ grub_gfxterm_cls (struct grub_term_output *term)
                         virtual_screen.width, virtual_screen.height);
   grub_video_set_active_render_target (render_target);
 
-  /* Mark virtual screen to be redrawn.  */
-  dirty_region_add_virtualscreen ();
+  if (visible_only && menu_covers_window)
+    return;
 
+  dirty_region_add_virtualscreen ();
   grub_gfxterm_refresh (term);
+}
+
+static void
+grub_gfxterm_cls (struct grub_term_output *term)
+{
+  gfxterm_cls (term, 0);
+}
+
+static void
+grub_gfxterm_cls_if_visible (struct grub_term_output *term)
+{
+  gfxterm_cls (term, 1);
 }
 
 static void
@@ -1120,11 +1141,12 @@ static struct grub_term_output grub_video_term =
     .getxy = grub_virtual_screen_getxy,
     .gotoxy = grub_gfxterm_gotoxy,
     .cls = grub_gfxterm_cls,
+    .cls_if_visible = grub_gfxterm_cls_if_visible,
     .setcolorstate = grub_virtual_screen_setcolorstate,
     .setcursor = grub_gfxterm_setcursor,
     .refresh = grub_gfxterm_refresh,
     .fullscreen = grub_gfxterm_fullscreen,
-    .flags = GRUB_TERM_CODE_TYPE_VISUAL_GLYPHS,
+    .flags = GRUB_TERM_CODE_TYPE_VISUAL_GLYPHS | GRUB_TERM_HAS_CLS_IF_VISIBLE,
     .progress_update_divisor = GRUB_PROGRESS_SLOW,
     .next = 0
   };

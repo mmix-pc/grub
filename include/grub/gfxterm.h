@@ -31,6 +31,7 @@ EXPORT_FUNC (grub_gfxterm_set_window) (struct grub_video_render_target *target,
 				       int double_repaint,
 				       grub_font_t font, int border_width);
 
+void EXPORT_FUNC (grub_gfxterm_menu_drawn) (void);
 void EXPORT_FUNC (grub_gfxterm_schedule_repaint) (void);
 
 extern void (*EXPORT_VAR (grub_gfxterm_decorator_hook)) (void);

@@ -359,6 +359,7 @@ grub_gfxmenu_view_draw (grub_gfxmenu_view_t view)
       grub_gfxmenu_view_redraw (view, &view->screen);
     }
 
+  grub_gfxterm_menu_drawn ();
 }
 
 static void

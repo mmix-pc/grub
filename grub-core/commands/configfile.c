@@ -37,7 +37,7 @@ grub_cmd_source (grub_command_t cmd, int argc, char **args)
   extractor = (cmd->name[0] == 'e');
   new_env = (cmd->name[extractor ? sizeof ("extract_entries_") - 1 : 0] == 'c');
 
-  /* An uninitialized terminal may still be displaying a firmware splash.  */
+  /* Preserve the firmware splash and any menu covering the terminal.  */
   if (new_env)
     grub_cls_deferred ();
 

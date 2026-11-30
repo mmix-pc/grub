@@ -122,7 +122,7 @@ grub_term_color_state;
 #define GRUB_TERM_CODE_TYPE_UTF8_VISUAL	        (3 << GRUB_TERM_CODE_TYPE_SHIFT)
 /* Glyph description in visual order.  */
 #define GRUB_TERM_CODE_TYPE_VISUAL_GLYPHS       (4 << GRUB_TERM_CODE_TYPE_SHIFT)
-
+#define GRUB_TERM_HAS_CLS_IF_VISIBLE (1 << 6)
 
 /* Bitmasks for modifier keys returned by grub_getkeystatus.  */
 #define GRUB_TERM_STATUS_RSHIFT	(1 << 0)
@@ -233,6 +233,8 @@ struct grub_term_output
   grub_uint32_t progress_update_counter;
 
   void *data;
+
+  void (*cls_if_visible) (struct grub_term_output *term);
 };
 typedef struct grub_term_output *grub_term_output_t;
 
@@ -339,6 +341,7 @@ int EXPORT_FUNC(grub_getkeystatus) (void);
 int EXPORT_FUNC(grub_key_is_interrupt) (int key);
 void grub_cls (void);
 void grub_cls_deferred (void);
+void grub_cls_if_visible (void);
 void EXPORT_FUNC(grub_refresh) (void);
 void grub_puts_terminal (const char *str, struct grub_term_output *term);
 struct grub_term_coordinate *grub_term_save_pos (void);

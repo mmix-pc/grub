@@ -897,7 +897,7 @@ show_menu (grub_menu_t menu, int nested, int autobooted)
 					 &execution_callback, &notify_boot);
       else
 	{
-	  grub_cls ();
+	  grub_cls_if_visible ();
 	  grub_menu_execute_entry (e, 0);
 	}
       if (autobooted)

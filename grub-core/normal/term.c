@@ -1086,31 +1086,14 @@ grub_xputs_normal (const char *str)
   grub_xnputs (str, grub_strlen (str));
 }
 
-void
-grub_cls (void)
+static void
+cls (int defer_inactive, int visible_only)
 {
   struct grub_term_output *term;
 
   FOR_ACTIVE_TERM_OUTPUTS(term)
   {
-    if ((term->flags & GRUB_TERM_DUMB) || (grub_env_get ("debug")))
-      {
-	grub_putcode ('\n', term);
-	grub_term_refresh (term);
-      }
-    else
-      (term->cls) (term);
-  }
-}
-
-void
-grub_cls_deferred (void)
-{
-  struct grub_term_output *term;
-
-  FOR_ACTIVE_TERM_OUTPUTS(term)
-  {
-    if ((term->flags & GRUB_TERM_DEFER_CLEAR) &&
+    if (defer_inactive && (term->flags & GRUB_TERM_DEFER_CLEAR) &&
 	!(term->flags & GRUB_TERM_OUTPUT_ACTIVE))
       term->flags |= GRUB_TERM_CLEAR_PENDING;
     else if ((term->flags & GRUB_TERM_DUMB) || (grub_env_get ("debug")))
@@ -1118,7 +1101,27 @@ grub_cls_deferred (void)
 	grub_putcode ('\n', term);
 	grub_term_refresh (term);
       }
+    else if (visible_only && (term->flags & GRUB_TERM_HAS_CLS_IF_VISIBLE))
+      term->cls_if_visible (term);
     else
       grub_term_cls (term);
   }
+}
+
+void
+grub_cls (void)
+{
+  cls (0, 0);
+}
+
+void
+grub_cls_deferred (void)
+{
+  cls (1, 1);
+}
+
+void
+grub_cls_if_visible (void)
+{
+  cls (0, 1);
 }
