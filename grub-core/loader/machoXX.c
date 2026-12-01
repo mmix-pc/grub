@@ -227,6 +227,8 @@ calcsize (grub_macho_t _macho __attribute__ ((unused)),
   struct calcsize_ctx *ctx = _arg;
   if (hdr->cmd != GRUB_MACHO_CMD_SEGMENT)
     return 0;
+  if (hdr0->cmdsize < sizeof (*hdr))
+    return 0;
 
   if (! hdr->vmsize)
     return 0;
@@ -378,7 +380,8 @@ find_entry_point (grub_macho_t _macho __attribute__ ((unused)),
 			    void *_arg)
 {
   grub_macho_addr_t *entry_point = _arg;
-  if (hdr->cmd == GRUB_MACHO_CMD_THREAD)
+  if (hdr->cmd == GRUB_MACHO_CMD_THREAD
+      && hdr->cmdsize >= sizeof (grub_macho_thread_t))
     *entry_point = ((grub_macho_thread_t *) hdr)->entry_point;
   return 0;
 }
