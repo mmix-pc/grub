@@ -403,7 +403,8 @@ grub_cmd_xnu_kernel (grub_command_t cmd __attribute__ ((unused)),
 
   /* Load kernel. */
   err = grub_macho_load32 (macho, args[0], (char *) loadaddr - startcode,
-			   GRUB_MACHO_NOBSS, &grub_xnu_darwin_version);
+			   GRUB_MACHO_NOBSS, &grub_xnu_darwin_version,
+			   startcode, endcode);
   if (err)
     {
       grub_macho_close (macho);
@@ -515,7 +516,8 @@ grub_cmd_xnu_kernel64 (grub_command_t cmd __attribute__ ((unused)),
 
   /* Load kernel. */
   err = grub_macho_load64 (macho, args[0], (char *) loadaddr - startcode,
-			   GRUB_MACHO_NOBSS, &grub_xnu_darwin_version);
+			   GRUB_MACHO_NOBSS, &grub_xnu_darwin_version,
+			   startcode, endcode);
   if (err)
     {
       grub_macho_close (macho);

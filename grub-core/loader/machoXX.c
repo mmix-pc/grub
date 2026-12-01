@@ -278,6 +278,8 @@ struct do_load_ctx
   char *offset;
   const char *filename;
   int *darwin_version;
+  grub_macho_addr_t alloc_start;
+  grub_macho_addr_t alloc_end;
 };
 
 static int
@@ -290,11 +292,24 @@ do_load(grub_macho_t _macho,
 
   if (hdr->cmd != GRUB_MACHO_CMD_SEGMENT)
     return 0;
+  if (hdr0->cmdsize < sizeof (*hdr))
+    {
+      grub_error (GRUB_ERR_BAD_OS, "Mach-O segment command too small");
+      return 1;
+    }
 
   if (! hdr->filesize && (ctx->flags & GRUB_MACHO_NOBSS))
     return 0;
   if (! hdr->vmsize)
     return 0;
+
+  if (hdr->vmaddr < ctx->alloc_start
+      || hdr->vmaddr > ctx->alloc_end
+      || hdr->vmsize > ctx->alloc_end - hdr->vmaddr)
+    {
+      grub_error (GRUB_ERR_BAD_OS, "Mach-O segment vmaddr out of bounds");
+      return 1;
+    }
 
   if (hdr->filesize)
     {
@@ -357,13 +372,17 @@ do_load(grub_macho_t _macho,
 /* Load every loadable segment into memory specified by `_load_hook'.  */
 grub_err_t
 SUFFIX (grub_macho_load) (grub_macho_t macho, const char *filename,
-			  char *offset, int flags, int *darwin_version)
+			  char *offset, int flags, int *darwin_version,
+			  grub_macho_addr_t alloc_start,
+			  grub_macho_addr_t alloc_end)
 {
   struct do_load_ctx ctx = {
     .flags = flags,
     .offset = offset,
     .filename = filename,
-    .darwin_version = darwin_version
+    .darwin_version = darwin_version,
+    .alloc_start = alloc_start,
+    .alloc_end = alloc_end,
   };
 
   if (darwin_version)
