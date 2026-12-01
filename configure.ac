@@ -1840,6 +1840,16 @@ elif [ x"$pic_possible" = xyes ]; then
    TARGET_CFLAGS="$TARGET_CFLAGS -fno-PIC"
 fi]
 
+if test "$target_cpu" = arm64; then
+  if test "$grub_cv_cc_target_clang" = yes; then
+    # Clang does not support the large code model with PIC.  Local references
+    # and the GOT stay within the image or module; calls can use trampolines.
+    TARGET_CFLAGS="$TARGET_CFLAGS -mcmodel=small"
+  else
+    TARGET_CFLAGS="$TARGET_CFLAGS -mcmodel=large"
+  fi
+fi
+
 CFLAGS="$TARGET_CFLAGS"
 
 if test "$target_cpu" = x86_64 || test "$target_cpu" = sparc64 || test "$target_cpu" = riscv64 ; then
