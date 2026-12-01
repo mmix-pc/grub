@@ -520,7 +520,7 @@ again:
       else if (grub_strcmp (entries[i].fstype, "btrfs") == 0)
 	{
 	  ret = grub_find_root_devices_from_btrfs (dir);
-	  fs_prefix = get_btrfs_fs_prefix (entries[i].enc_path);
+	  fs_prefix = xstrdup ("/");
 	}
       else if (!retry && grub_strcmp (entries[i].fstype, "autofs") == 0)
 	{
