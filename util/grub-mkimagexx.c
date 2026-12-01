@@ -1137,12 +1137,14 @@ SUFFIX (relocate_addrs) (Elf_Ehdr *e, struct section_metadata *smd,
 		       break;
 		     }
 		   case R_AARCH64_ADD_ABS_LO12_NC:
-		     grub_arm64_set_abs_lo12 ((grub_uint32_t *) target,
-					      sym_addr);
-		     break;
+		   case R_AARCH64_LDST8_ABS_LO12_NC:
+		   case R_AARCH64_LDST16_ABS_LO12_NC:
+		   case R_AARCH64_LDST32_ABS_LO12_NC:
 		   case R_AARCH64_LDST64_ABS_LO12_NC:
-		     grub_arm64_set_abs_lo12_ldst64 ((grub_uint32_t *) target,
-						     sym_addr);
+		   case R_AARCH64_LDST128_ABS_LO12_NC:
+		     if (!grub_arm64_set_abs_lo12 ((grub_uint32_t *) target,
+						  sym_addr, ELF_R_TYPE (info)))
+		       grub_util_error ("unaligned relocation target");
 		     break;
 		   case R_AARCH64_JUMP26:
 		   case R_AARCH64_CALL26:
@@ -1176,9 +1178,13 @@ SUFFIX (relocate_addrs) (Elf_Ehdr *e, struct section_metadata *smd,
 			     && r->r_addend == rel2->r_addend
 			     && ELF_R_TYPE (rel2->r_info) == R_AARCH64_LD64_GOT_LO12_NC)
 			   {
-			     grub_arm64_set_abs_lo12_ldst64 ((grub_uint32_t *) SUFFIX (get_target_address) (e, target_section,
-													    grub_target_to_host (rel2->r_offset), image_target),
-							     ((char *) gpptr - (char *) pe_target + image_target->vaddr_offset));
+			     grub_uint32_t *got_load = (grub_uint32_t *)
+			       SUFFIX (get_target_address) (e, target_section,
+							    grub_target_to_host (rel2->r_offset), image_target);
+			     if (!grub_arm64_set_abs_lo12 (got_load,
+							  (char *) gpptr - (char *) pe_target + image_target->vaddr_offset,
+							  R_AARCH64_LD64_GOT_LO12_NC))
+			       grub_util_error ("unaligned GOT entry");
 			     break;
 			   }
 		       if (k >= num_rs)
@@ -1807,7 +1813,11 @@ translate_relocation_pe (struct translate_context *ctx,
 	     for fixup entries.
 	  */
 	case R_AARCH64_ADD_ABS_LO12_NC:
+	case R_AARCH64_LDST8_ABS_LO12_NC:
+	case R_AARCH64_LDST16_ABS_LO12_NC:
+	case R_AARCH64_LDST32_ABS_LO12_NC:
 	case R_AARCH64_LDST64_ABS_LO12_NC:
+	case R_AARCH64_LDST128_ABS_LO12_NC:
 	  break;
 
 	  /* GOT is relocated separately.  */

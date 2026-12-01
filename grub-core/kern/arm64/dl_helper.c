@@ -76,22 +76,44 @@ grub_arm64_set_hi21 (grub_uint32_t *place, grub_int64_t offset)
   *place |= grub_cpu_to_le32 (val) & ~insmask;
 }
 
-void
-grub_arm64_set_abs_lo12 (grub_uint32_t *place, grub_int64_t target)
+/* These relocations encode only the offset within a 4 KiB page.  */
+bool
+grub_arm64_set_abs_lo12 (grub_uint32_t *place, grub_uint64_t target,
+			unsigned int type)
 {
   const grub_uint32_t insmask = grub_cpu_to_le32_compile_time (0xffc003ff);
+  unsigned int shift;
+  grub_uint32_t imm;
 
-  *place &= insmask;
-  *place |= grub_cpu_to_le32 (target << 10) & ~insmask;
-}
+  switch (type)
+    {
+    case R_AARCH64_ADD_ABS_LO12_NC:
+    case R_AARCH64_LDST8_ABS_LO12_NC:
+      shift = 0;
+      break;
+    case R_AARCH64_LDST16_ABS_LO12_NC:
+      shift = 1;
+      break;
+    case R_AARCH64_LDST32_ABS_LO12_NC:
+      shift = 2;
+      break;
+    case R_AARCH64_LDST64_ABS_LO12_NC:
+    case R_AARCH64_LD64_GOT_LO12_NC:
+      shift = 3;
+      break;
+    case R_AARCH64_LDST128_ABS_LO12_NC:
+      shift = 4;
+      break;
+    default:
+      return false;
+    }
 
-void
-grub_arm64_set_abs_lo12_ldst64 (grub_uint32_t *place, grub_int64_t target)
-{
-  const grub_uint32_t insmask = grub_cpu_to_le32_compile_time (0xfff803ff);
+  if (target & ((1U << shift) - 1))
+    return false;
 
-  *place &= insmask;
-  *place |= grub_cpu_to_le32 (target << 7) & ~insmask;
+  imm = (target & 0xfff) >> shift;
+  *place = (*place & insmask) | grub_cpu_to_le32 (imm << 10);
+  return true;
 }
 
 #pragma GCC diagnostic ignored "-Wcast-align"

@@ -93,10 +93,13 @@ grub_arch_dl_relocate_symbols (grub_dl_t mod, void *ehdr,
 	  }
 	  break;
 	case R_AARCH64_ADD_ABS_LO12_NC:
-	  grub_arm64_set_abs_lo12 (place, sym_addr);
-	  break;
+	case R_AARCH64_LDST8_ABS_LO12_NC:
+	case R_AARCH64_LDST16_ABS_LO12_NC:
+	case R_AARCH64_LDST32_ABS_LO12_NC:
 	case R_AARCH64_LDST64_ABS_LO12_NC:
-	  grub_arm64_set_abs_lo12_ldst64 (place, sym_addr);
+	case R_AARCH64_LDST128_ABS_LO12_NC:
+	  if (!grub_arm64_set_abs_lo12 (place, sym_addr, ELF_R_TYPE (rel->r_info)))
+	    return grub_error (GRUB_ERR_BAD_MODULE, "unaligned relocation target");
 	  break;
 	case R_AARCH64_CALL26:
 	case R_AARCH64_JUMP26:
@@ -155,8 +158,9 @@ grub_arch_dl_relocate_symbols (grub_dl_t mod, void *ehdr,
 		  && ((Elf_Rela *) rel)->r_addend == rel2->r_addend
 		  && ELF_R_TYPE (rel2->r_info) == R_AARCH64_LD64_GOT_LO12_NC)
 		{
-		  grub_arm64_set_abs_lo12_ldst64 ((void *) ((grub_addr_t) seg->addr + rel2->r_offset),
-						  (grub_uint64_t)gp);
+		  if (!grub_arm64_set_abs_lo12 ((void *) ((grub_addr_t) seg->addr + rel2->r_offset),
+					       (grub_uint64_t) gp, R_AARCH64_LD64_GOT_LO12_NC))
+		    return grub_error (GRUB_ERR_BAD_MODULE, "unaligned GOT entry");
 		  break;
 		}
 	    if (rel2 >= (Elf_Rela *) max)
