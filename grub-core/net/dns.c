@@ -415,9 +415,10 @@ recv_hook (grub_net_udp_socket_t sock __attribute__ ((unused)),
 	  grub_free (dns_cache[h].addresses);
 	  dns_cache[h].addresses = 0;
 	}
-      grub_memcpy (dns_cache[h].addresses, *data->addresses,
-		   *data->naddresses
-		   * sizeof (dns_cache[h].addresses[0]));
+      else
+	grub_memcpy (dns_cache[h].addresses, *data->addresses,
+		     *data->naddresses
+		     * sizeof (dns_cache[h].addresses[0]));
     }
 
  out:
