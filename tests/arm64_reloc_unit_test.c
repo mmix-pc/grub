@@ -22,6 +22,46 @@
 #include <grub/arm64/reloc.h>
 
 static void
+arm64_adrp_test (void)
+{
+  /* ADRP x7 with page displacements spanning the signed 21-bit field.  */
+  static const struct
+  {
+    grub_int64_t offset;
+    grub_uint32_t expected;
+  } cases[] = {
+    { -0x100000000LL, 0x90800007 },
+    { -0x80001000LL, 0xf0bfffe7 },
+    { -0x80000000LL, 0x90c00007 },
+    { -0x1000, 0xf0ffffe7 },
+    { 0, 0x90000007 },
+    { 0x1000, 0xb0000007 },
+    { 0x7ffff000, 0xf03fffe7 },
+    { 0x80000000LL, 0x90400007 },
+    { 0xfffff000LL, 0xf07fffe7 },
+  };
+  grub_size_t i;
+
+  for (i = 0; i < ARRAY_SIZE (cases); i++)
+    {
+      grub_uint32_t instruction = grub_cpu_to_le32 (0xf0ffffe7);
+
+      grub_test_assert (grub_arm64_check_hi21_signed (cases[i].offset),
+			"valid ADRP displacement rejected in case %lu",
+			(unsigned long) i);
+      grub_arm64_set_hi21 (&instruction, cases[i].offset);
+      grub_test_assert (grub_le_to_cpu32 (instruction) == cases[i].expected,
+			"incorrect ADRP immediate in case %lu",
+			(unsigned long) i);
+    }
+
+  grub_test_assert (!grub_arm64_check_hi21_signed (-0x100001000LL),
+		    "ADRP displacement below minimum accepted");
+  grub_test_assert (!grub_arm64_check_hi21_signed (0x100000000LL),
+		    "ADRP displacement above maximum accepted");
+}
+
+static void
 arm64_reloc_test (void)
 {
   /* ADD and loads addressing byte offset 0xff0 from x1.  */
@@ -69,4 +109,11 @@ arm64_reloc_test (void)
     }
 }
 
-GRUB_UNIT_TEST ("arm64_reloc_unit_test", arm64_reloc_test);
+static void
+arm64_reloc_unit_test (void)
+{
+  arm64_adrp_test ();
+  arm64_reloc_test ();
+}
+
+GRUB_UNIT_TEST ("arm64_reloc_unit_test", arm64_reloc_unit_test);

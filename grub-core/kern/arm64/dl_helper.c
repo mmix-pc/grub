@@ -57,9 +57,8 @@ grub_arm64_set_xxxx26_offset (grub_uint32_t *place, grub_int64_t offset)
 int
 grub_arm64_check_hi21_signed (grub_int64_t offset)
 {
-  if (offset != (grub_int64_t)(grub_int32_t)offset)
-    return 0;
-  return 1;
+  /* ADRP encodes a signed 21-bit displacement in 4 KiB pages.  */
+  return offset >= -0x100000000LL && offset < 0x100000000LL;
 }
 
 void

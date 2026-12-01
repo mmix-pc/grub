@@ -1202,7 +1202,7 @@ SUFFIX (relocate_addrs) (Elf_Ehdr *e, struct section_metadata *smd,
 		       sym_addr &= ~0xfffULL;
 		       sym_addr -= (offset + target_section_addr + image_target->vaddr_offset) & ~0xfffULL;
 		       if (!grub_arm64_check_hi21_signed (sym_addr))
-			 grub_util_error ("%s", "CALL26 Relocation out of range");
+			 grub_util_error ("HI21 out of range");
 
 		       grub_arm64_set_hi21((grub_uint32_t *)target,
 					   sym_addr);
