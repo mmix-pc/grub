@@ -37,4 +37,8 @@ bool
 grub_arm64_set_abs_lo12 (grub_uint32_t *place, grub_uint64_t target,
 			unsigned int type);
 
+grub_uint64_t *
+grub_arm64_get_got_entry (grub_uint64_t *got, grub_uint64_t **end,
+			 grub_uint64_t value);
+
 #endif

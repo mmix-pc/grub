@@ -17,6 +17,7 @@
  */
 
 #include <grub/test.h>
+#include <grub/dl.h>
 #include <grub/misc.h>
 #include <grub/elf.h>
 #include <grub/arm64/reloc.h>
@@ -110,10 +111,73 @@ arm64_reloc_test (void)
 }
 
 static void
+arm64_got_test (void)
+{
+  grub_uint64_t got[4];
+  grub_uint64_t *end = got;
+  grub_uint64_t *first, *second, *entry;
+
+  /* A zero-valued address is an ordinary entry, not an unused slot.  */
+  first = grub_arm64_get_got_entry (got, &end, 0);
+  second = grub_arm64_get_got_entry (got, &end, 0x123456789abcdef0ULL);
+  grub_test_assert (first == got && second == got + 1 && end == got + 2,
+		    "distinct addresses did not receive distinct GOT entries");
+  grub_test_assert (grub_le_to_cpu64 (got[0]) == 0
+		    && grub_le_to_cpu64 (got[1]) == 0x123456789abcdef0ULL,
+		    "incorrect GOT contents");
+
+  entry = grub_arm64_get_got_entry (got, &end, 0x123456789abcdef0ULL);
+  grub_test_assert (entry == second && end == got + 2,
+		    "repeated nonzero address allocated another entry");
+  entry = grub_arm64_get_got_entry (got, &end, 0);
+  grub_test_assert (entry == first && end == got + 2,
+		    "repeated zero address allocated another entry");
+
+  entry = grub_arm64_get_got_entry (got, &end, 0x123456789abcdef8ULL);
+  grub_test_assert (entry == got + 2 && end == got + 3,
+		    "different addend did not receive a distinct entry");
+  entry = grub_arm64_get_got_entry (got, &end, 0x123456789abcdef0ULL);
+  grub_test_assert (entry == second && end == got + 3,
+		    "later reference did not reuse existing GOT entry");
+}
+
+static void
+arm64_got_size_test (void)
+{
+  struct
+  {
+    Elf64_Ehdr header;
+    Elf64_Shdr sections[2];
+    Elf64_Rela relocations[3];
+  } elf = { 0 };
+  grub_size_t tramp, got;
+
+  elf.header.e_shoff = grub_cpu_to_le64 ((char *) elf.sections - (char *) &elf);
+  elf.header.e_shnum = grub_cpu_to_le16 (ARRAY_SIZE (elf.sections));
+  elf.header.e_shentsize = grub_cpu_to_le16 (sizeof (elf.sections[0]));
+  elf.sections[1].sh_type = grub_cpu_to_le32 (SHT_RELA);
+  elf.sections[1].sh_offset = grub_cpu_to_le64 ((char *) elf.relocations - (char *) &elf);
+  elf.sections[1].sh_size = grub_cpu_to_le64 (sizeof (elf.relocations));
+  elf.sections[1].sh_entsize = grub_cpu_to_le64 (sizeof (elf.relocations[0]));
+  elf.relocations[0].r_info = grub_cpu_to_le64 (ELF64_R_INFO (1, R_AARCH64_LD64_GOT_LO12_NC));
+  elf.relocations[1].r_info = grub_cpu_to_le64 (ELF64_R_INFO (2, R_AARCH64_ADR_GOT_PAGE));
+  elf.relocations[2].r_info = grub_cpu_to_le64 (ELF64_R_INFO (3, R_AARCH64_CALL26));
+
+  grub_test_assert (grub_arm64_dl_get_tramp_got_size (&elf, &tramp, &got) == GRUB_ERR_NONE,
+		    "GOT sizing failed");
+  grub_test_assert (got == 2 * sizeof (grub_uint64_t),
+		    "GOT sizing omitted a relocation");
+  grub_test_assert (tramp == sizeof (struct grub_arm64_trampoline),
+		    "incorrect trampoline size");
+}
+
+static void
 arm64_reloc_unit_test (void)
 {
   arm64_adrp_test ();
   arm64_reloc_test ();
+  arm64_got_test ();
+  arm64_got_size_test ();
 }
 
 GRUB_UNIT_TEST ("arm64_reloc_unit_test", arm64_reloc_unit_test);

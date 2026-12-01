@@ -115,6 +115,25 @@ grub_arm64_set_abs_lo12 (grub_uint32_t *place, grub_uint64_t target,
   return true;
 }
 
+/* The GOT contains resolved addresses.  Both relocations referring to an
+   address must use the same entry, regardless of their order or section.  The
+   sizing pass reserves space for at least one entry per reference.  */
+grub_uint64_t *
+grub_arm64_get_got_entry (grub_uint64_t *got, grub_uint64_t **end,
+			 grub_uint64_t value)
+{
+  grub_uint64_t *entry;
+
+  value = grub_cpu_to_le64 (value);
+  for (entry = got; entry < *end; entry++)
+    if (*entry == value)
+      return entry;
+
+  *entry = value;
+  *end = entry + 1;
+  return entry;
+}
+
 #pragma GCC diagnostic ignored "-Wcast-align"
 
 grub_err_t
@@ -139,14 +158,16 @@ grub_arm64_dl_get_tramp_got_size (const void *ehdr, grub_size_t *tramp,
 	for (rel = (Elf64_Rela *) ((char *) e + grub_le_to_cpu64 (s->sh_offset)),
 	       max = (const Elf64_Rela *) ((char *) rel + grub_le_to_cpu64 (s->sh_size));
 	     rel < max; rel = (const Elf64_Rela *) ((char *) rel + grub_le_to_cpu64 (s->sh_entsize)))
-	  switch (ELF64_R_TYPE (rel->r_info))
+	  switch (ELF64_R_TYPE (grub_le_to_cpu64 (rel->r_info)))
 	    {
 	    case R_AARCH64_CALL26:
 	    case R_AARCH64_JUMP26:
 	      *tramp += sizeof (struct grub_arm64_trampoline);
 	      break;
 	    case R_AARCH64_ADR_GOT_PAGE:
-	      *got += 8;
+	    case R_AARCH64_LD64_GOT_LO12_NC:
+	      /* Each reference may require a new entry.  */
+	      *got += sizeof (grub_uint64_t);
 	      break;
 	    }
       }

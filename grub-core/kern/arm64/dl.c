@@ -56,7 +56,6 @@ grub_arch_dl_relocate_symbols (grub_dl_t mod, void *ehdr,
 			       Elf_Shdr *s, grub_dl_segment_t seg)
 {
   Elf_Rel *rel, *max;
-  unsigned unmatched_adr_got_page = 0;
 
   for (rel = (Elf_Rel *) ((char *) ehdr + s->sh_offset),
 	 max = (Elf_Rel *) ((char *) rel + s->sh_size);
@@ -137,42 +136,27 @@ grub_arch_dl_relocate_symbols (grub_dl_t mod, void *ehdr,
 	  }
 	  break;
 	case R_AARCH64_ADR_GOT_PAGE:
-	  {
-	    grub_uint64_t *gp = mod->gotptr;
-	    Elf_Rela *rel2;
-	    grub_int64_t gpoffset = ((grub_uint64_t) gp & ~0xfffULL) - (((grub_uint64_t) place) & ~0xfffULL);
-	    *gp = (grub_uint64_t) sym_addr;
-	    mod->gotptr = gp + 1;
-	    unmatched_adr_got_page++;
-	    grub_dprintf("dl", "  reloc_got %p => 0x%016llx (0x%016llx)\n",
-			 place, (unsigned long long) sym_addr, (unsigned long long) gp);
-	    if (!grub_arm64_check_hi21_signed (gpoffset))
-		return grub_error (GRUB_ERR_BAD_MODULE,
-				   "HI21 out of range");
-	    grub_arm64_set_hi21(place, gpoffset);
-	    for (rel2 = (Elf_Rela *) ((char *) rel + s->sh_entsize);
-		 rel2 < (Elf_Rela *) max;
-		 rel2 = (Elf_Rela *) ((char *) rel2 + s->sh_entsize))
-	      if (ELF_R_SYM (rel2->r_info)
-		  == ELF_R_SYM (rel->r_info)
-		  && ((Elf_Rela *) rel)->r_addend == rel2->r_addend
-		  && ELF_R_TYPE (rel2->r_info) == R_AARCH64_LD64_GOT_LO12_NC)
-		{
-		  if (!grub_arm64_set_abs_lo12 ((void *) ((grub_addr_t) seg->addr + rel2->r_offset),
-					       (grub_uint64_t) gp, R_AARCH64_LD64_GOT_LO12_NC))
-		    return grub_error (GRUB_ERR_BAD_MODULE, "unaligned GOT entry");
-		  break;
-		}
-	    if (rel2 >= (Elf_Rela *) max)
-	      return grub_error (GRUB_ERR_BAD_MODULE,
-				 "ADR_GOT_PAGE without matching LD64_GOT_LO12_NC");
-	  }
-	  break;
 	case R_AARCH64_LD64_GOT_LO12_NC:
-	  if (unmatched_adr_got_page == 0)
-	    return grub_error (GRUB_ERR_BAD_MODULE,
-			       "LD64_GOT_LO12_NC without matching ADR_GOT_PAGE");
-	  unmatched_adr_got_page--;
+	  {
+	    grub_uint64_t *end = mod->gotptr;
+	    grub_uint64_t *gp = grub_arm64_get_got_entry (mod->got, &end, sym_addr);
+
+	    mod->gotptr = end;
+	    grub_dprintf ("dl", "  reloc_got %p => 0x%016llx (0x%016llx)\n",
+			  place, (unsigned long long) sym_addr, (unsigned long long) gp);
+	    if (ELF_R_TYPE (rel->r_info) == R_AARCH64_ADR_GOT_PAGE)
+	      {
+		grub_int64_t offset = ((grub_uint64_t) gp & ~0xfffULL)
+		  - ((grub_uint64_t) place & ~0xfffULL);
+
+		if (!grub_arm64_check_hi21_signed (offset))
+		  return grub_error (GRUB_ERR_BAD_MODULE, "HI21 out of range");
+		grub_arm64_set_hi21 (place, offset);
+	      }
+	    else if (!grub_arm64_set_abs_lo12 (place, (grub_uint64_t) gp,
+					     R_AARCH64_LD64_GOT_LO12_NC))
+	      return grub_error (GRUB_ERR_BAD_MODULE, "unaligned GOT entry");
+	  }
 	  break;
 	case R_AARCH64_ADR_PREL_PG_HI21:
 	  {
