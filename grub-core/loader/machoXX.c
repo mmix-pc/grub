@@ -158,7 +158,15 @@ grub_macho_cmds_iterate (grub_macho_t macho,
   hdrs = macho->cmdsXX;
   for (i = 0; i < macho->ncmdsXX; i++)
     {
-      struct grub_macho_cmd *hdr = (struct grub_macho_cmd *) hdrs;
+      struct grub_macho_cmd *hdr;
+      if ((grub_size_t) (hdrs - macho->cmdsXX) + sizeof (*hdr)
+	  > macho->cmdsizeXX)
+	return grub_error (GRUB_ERR_BAD_OS, "invalid Mach-O command size");
+      hdr = (struct grub_macho_cmd *) hdrs;
+      if (hdr->cmdsize < sizeof (*hdr)
+	  || (grub_size_t) (hdrs - macho->cmdsXX) + hdr->cmdsize
+	     > macho->cmdsizeXX)
+	return grub_error (GRUB_ERR_BAD_OS, "invalid Mach-O command size");
       if (hook (macho, hdr, hook_arg))
 	break;
       hdrs += hdr->cmdsize;
