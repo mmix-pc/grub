@@ -33,6 +33,7 @@
 
 static void *loaded_fdt;
 static void *fdt;
+static grub_efi_uintn_t fdt_pages;
 
 #define FDT_ADDR_CELLS_STRING "#address-cells"
 #define FDT_SIZE_CELLS_STRING "#size-cells"
@@ -55,6 +56,8 @@ grub_fdt_load (grub_size_t additional_size)
   grub_uint32_t size, total_size;
 
   grub_fdt_unload ();
+  if (grub_efi_fdt_restore () != GRUB_ERR_NONE)
+    return NULL;
 
   if (loaded_fdt)
     raw_fdt = loaded_fdt;
@@ -73,8 +76,9 @@ grub_fdt_load (grub_size_t additional_size)
     }
 
   grub_dprintf ("linux", "allocating %u bytes for fdt\n", total_size);
+  fdt_pages = GRUB_EFI_BYTES_TO_PAGES ((grub_uint64_t) total_size);
   fdt = grub_efi_allocate_pages_real (GRUB_EFI_MAX_USABLE_ADDRESS,
-				      GRUB_EFI_BYTES_TO_PAGES ((grub_uint64_t) total_size),
+				      fdt_pages,
 				      GRUB_EFI_ALLOCATE_MAX_ADDRESS,
 				      GRUB_EFI_ACPI_RECLAIM_MEMORY);
   if (!fdt)
@@ -97,33 +101,29 @@ grub_fdt_load (grub_size_t additional_size)
 grub_err_t
 grub_fdt_install (void)
 {
-  grub_efi_boot_services_t *b;
-  static grub_guid_t fdt_guid = GRUB_EFI_DEVICE_TREE_GUID;
-  grub_efi_status_t status;
+  if (!fdt)
+    {
+      if (!loaded_fdt)
+        return grub_efi_fdt_restore ();
 
-  if (fdt == NULL && loaded_fdt == NULL)
-    return GRUB_ERR_NONE;
+      if (!grub_fdt_load (0))
+        return grub_errno;
+    }
 
-  b = grub_efi_system_table->boot_services;
-  status = b->install_configuration_table (&fdt_guid, fdt ? fdt : loaded_fdt);
-  if (status != GRUB_EFI_SUCCESS)
-    return grub_error (GRUB_ERR_IO, "failed to install FDT");
+  if (grub_efi_fdt_install (fdt, fdt_pages) != GRUB_ERR_NONE)
+    return grub_errno;
 
-  grub_dprintf ("fdt", "Installed/updated FDT configuration table @ %p\n",
-		fdt ? fdt : loaded_fdt);
+  fdt = NULL;
   return GRUB_ERR_NONE;
 }
 
 void
 grub_fdt_unload (void)
 {
-  grub_uint64_t size;
-
   if (!fdt)
     return;
 
-  size = grub_fdt_get_totalsize (fdt);
-  grub_efi_free_pages ((grub_addr_t) fdt, GRUB_EFI_BYTES_TO_PAGES (size));
+  grub_efi_free_pages ((grub_addr_t) fdt, fdt_pages);
   fdt = NULL;
 }
 
@@ -233,6 +233,8 @@ GRUB_MOD_INIT (fdt)
 
 GRUB_MOD_FINI (fdt)
 {
+  grub_fdt_unload ();
+  grub_free (loaded_fdt);
   grub_unregister_command (cmd_devicetree);
   grub_unregister_extcmd (cmd_fdtdump);
 }

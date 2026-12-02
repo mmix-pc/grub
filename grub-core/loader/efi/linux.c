@@ -160,7 +160,7 @@ finalize_params_linux (void)
       fdt = grub_fdt_load (GRUB_EFI_LINUX_FDT_EXTRA_SPACE);
 
       if (!fdt)
-       goto failure;
+        return grub_errno;
 
       node = grub_fdt_find_subnode (fdt, 0, "chosen");
       if (node < 0)
@@ -182,8 +182,11 @@ finalize_params_linux (void)
 	goto failure;
     }
 
-  if (grub_fdt_install() != GRUB_ERR_NONE)
-    goto failure;
+  if (grub_fdt_install () != GRUB_ERR_NONE)
+    {
+      grub_fdt_unload ();
+      return grub_errno;
+    }
 
   return GRUB_ERR_NONE;
 
@@ -209,7 +212,7 @@ grub_arch_efi_linux_boot_image (grub_addr_t addr, grub_size_t size, char *args)
 
   mempath = grub_malloc (2 * sizeof (grub_efi_memory_mapped_device_path_t));
   if (!mempath)
-    return grub_errno;
+    goto out;
 
   mempath[0].header.type = GRUB_EFI_HARDWARE_DEVICE_PATH_TYPE;
   mempath[0].header.subtype = GRUB_EFI_MEMORY_MAPPED_DEVICE_PATH_SUBTYPE;
@@ -231,7 +234,8 @@ grub_arch_efi_linux_boot_image (grub_addr_t addr, grub_size_t size, char *args)
       if (status != GRUB_EFI_SUCCESS)
 	{
 	  grub_free (mempath);
-	  return grub_error (GRUB_ERR_BAD_OS, "cannot load image 0x%" PRIxGRUB_EFI_UINTN_T, status);
+	  grub_error (GRUB_ERR_BAD_OS, "cannot load image 0x%" PRIxGRUB_EFI_UINTN_T, status);
+	  goto out;
 	}
     }
 
@@ -311,6 +315,13 @@ unload:
     }
   grub_efi_unload_image (image_handle);
 
+out:
+#if !defined (__i386__) && !defined (__x86_64__)
+  grub_error_push ();
+  if (grub_efi_fdt_restore () != GRUB_ERR_NONE)
+    return grub_errno;
+  grub_error_pop ();
+#endif
   return grub_errno;
 }
 

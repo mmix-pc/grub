@@ -62,6 +62,8 @@ void *
 EXPORT_FUNC(grub_efi_allocate_any_pages) (grub_efi_uintn_t pages);
 void EXPORT_FUNC(grub_efi_free_pages) (grub_efi_physical_address_t address,
 				       grub_efi_uintn_t pages);
+void grub_efi_forget_pages (grub_efi_physical_address_t address,
+                            grub_efi_uintn_t pages);
 grub_efi_uintn_t EXPORT_FUNC(grub_efi_find_mmap_size) (void);
 int
 EXPORT_FUNC(grub_efi_get_memory_map) (grub_efi_uintn_t *memory_map_size,
@@ -123,6 +125,10 @@ EXPORT_FUNC (grub_efi_find_configuration_table) (const grub_guid_t *target_guid)
 
 #if defined(__arm__) || defined(__aarch64__) || defined(__riscv) || defined(__loongarch__)
 void *EXPORT_FUNC(grub_efi_get_firmware_fdt)(void);
+/* Publish a prepared EFI allocation, taking ownership on success.  The previous
+   replacement must have been restored before preparing TREE.  */
+grub_err_t EXPORT_FUNC (grub_efi_fdt_install) (void *tree, grub_efi_uintn_t pages);
+grub_err_t EXPORT_FUNC (grub_efi_fdt_restore) (void);
 grub_err_t EXPORT_FUNC(grub_efi_get_ram_base)(grub_addr_t *);
 #endif
 #include <grub/file.h>

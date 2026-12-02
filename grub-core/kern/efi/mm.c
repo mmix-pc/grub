@@ -84,9 +84,10 @@ grub_efi_store_alloc (grub_efi_physical_address_t address,
                    "Exiting GRUB won't free all memory.\n");
 }
 
-static void
-grub_efi_drop_alloc (grub_efi_physical_address_t address,
-                           grub_efi_uintn_t pages)
+/* Remove an allocation from automatic cleanup without freeing its pages.  */
+void
+grub_efi_forget_pages (grub_efi_physical_address_t address,
+                       grub_efi_uintn_t pages)
 {
   struct efi_allocation *ea, *eap;
   grub_efi_boot_services_t *b;
@@ -98,7 +99,7 @@ grub_efi_drop_alloc (grub_efi_physical_address_t address,
       if (ea->address != address)
 	continue;
       if (ea->pages != pages)
-	grub_fatal ("grub_efi_drop_alloc() called with wrong page count");
+	grub_fatal ("grub_efi_forget_pages() called with wrong page count");
 
       /* Remove the current entry from the list. */
       if (eap)
@@ -202,7 +203,7 @@ grub_efi_free_pages (grub_efi_physical_address_t address,
   b = grub_efi_system_table->boot_services;
   b->free_pages (address, pages);
 
-  grub_efi_drop_alloc (address, pages);
+  grub_efi_forget_pages (address, pages);
 }
 
 #if defined (__i386__) || defined (__x86_64__)
