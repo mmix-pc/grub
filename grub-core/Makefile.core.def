@@ -651,6 +651,12 @@ module = {
 };
 
 module = {
+  name = usbserial_ch341;
+  common = bus/usb/serial/ch341.c;
+  enable = usb;
+};
+
+module = {
   name = usbserial_pl2303;
   common = bus/usb/serial/pl2303.c;
   enable = usb;
