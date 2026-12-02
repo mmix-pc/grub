@@ -25,6 +25,7 @@
 #include <grub/command.h>
 #include <grub/extcmd.h>
 #include <grub/file.h>
+#include <grub/safemath.h>
 #include <grub/efi/efi.h>
 #include <grub/efi/fdtload.h>
 #include <grub/efi/memory.h>
@@ -51,29 +52,29 @@ void *
 grub_fdt_load (grub_size_t additional_size)
 {
   void *raw_fdt;
-  unsigned int size;
+  grub_uint32_t size, total_size;
 
-  if (fdt)
-    {
-      size = GRUB_EFI_BYTES_TO_PAGES (grub_fdt_get_totalsize (fdt));
-      grub_efi_free_pages ((grub_addr_t) fdt, size);
-    }
+  grub_fdt_unload ();
 
   if (loaded_fdt)
     raw_fdt = loaded_fdt;
   else
-    raw_fdt = grub_efi_get_firmware_fdt();
+    raw_fdt = grub_efi_get_firmware_fdt ();
 
   if (raw_fdt)
-      size = grub_fdt_get_totalsize (raw_fdt);
+    size = grub_fdt_get_totalsize (raw_fdt);
   else
-      size = GRUB_FDT_EMPTY_TREE_SZ + FDT_ADDR_SIZE_EXTRA;
+    size = GRUB_FDT_EMPTY_TREE_SZ + FDT_ADDR_SIZE_EXTRA;
 
-  size += additional_size;
+  if (grub_add (size, additional_size, &total_size))
+    {
+      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("device tree too large"));
+      return NULL;
+    }
 
-  grub_dprintf ("linux", "allocating %d bytes for fdt\n", size);
+  grub_dprintf ("linux", "allocating %u bytes for fdt\n", total_size);
   fdt = grub_efi_allocate_pages_real (GRUB_EFI_MAX_USABLE_ADDRESS,
-				      GRUB_EFI_BYTES_TO_PAGES (size),
+				      GRUB_EFI_BYTES_TO_PAGES ((grub_uint64_t) total_size),
 				      GRUB_EFI_ALLOCATE_MAX_ADDRESS,
 				      GRUB_EFI_ACPI_RECLAIM_MEMORY);
   if (!fdt)
@@ -81,12 +82,12 @@ grub_fdt_load (grub_size_t additional_size)
 
   if (raw_fdt)
     {
-      grub_memmove (fdt, raw_fdt, size - additional_size);
-      grub_fdt_set_totalsize (fdt, size);
+      grub_memmove (fdt, raw_fdt, size);
+      grub_fdt_set_totalsize (fdt, total_size);
     }
   else
     {
-      grub_fdt_create_empty_tree (fdt, size);
+      grub_fdt_create_empty_tree (fdt, total_size);
       grub_fdt_set_prop32 (fdt, 0, FDT_ADDR_CELLS_STRING, 2);
       grub_fdt_set_prop32 (fdt, 0, FDT_SIZE_CELLS_STRING, 2);
     }
@@ -114,12 +115,15 @@ grub_fdt_install (void)
 }
 
 void
-grub_fdt_unload (void) {
-  if (!fdt) {
+grub_fdt_unload (void)
+{
+  grub_uint64_t size;
+
+  if (!fdt)
     return;
-  }
-  grub_efi_free_pages ((grub_addr_t) fdt,
-		       GRUB_EFI_BYTES_TO_PAGES (grub_fdt_get_totalsize (fdt)));
+
+  size = grub_fdt_get_totalsize (fdt);
+  grub_efi_free_pages ((grub_addr_t) fdt, GRUB_EFI_BYTES_TO_PAGES (size));
   fdt = NULL;
 }
 
@@ -129,7 +133,7 @@ grub_cmd_devicetree (grub_command_t cmd __attribute__ ((unused)),
 {
   grub_file_t dtb;
   void *blob = NULL;
-  int size;
+  grub_off_t size;
 
   if (loaded_fdt)
     grub_free (loaded_fdt);
@@ -146,11 +150,16 @@ grub_cmd_devicetree (grub_command_t cmd __attribute__ ((unused)),
     goto out;
 
   size = grub_file_size (dtb);
+  if (size > GRUB_UINT_MAX || size > GRUB_SSIZE_MAX)
+    {
+      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("device tree too large"));
+      goto out;
+    }
   blob = grub_memalign (FDT_BLOB_ALIGNMENT, size);
   if (!blob)
     goto out;
 
-  if (grub_file_read (dtb, blob, size) < size)
+  if (grub_file_read (dtb, blob, size) < (grub_ssize_t) size)
     {
       if (!grub_errno)
 	grub_error (GRUB_ERR_BAD_OS, N_("premature end of file %s"), argv[0]);
