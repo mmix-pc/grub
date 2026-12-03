@@ -18,6 +18,7 @@
 
 #include <grub/kernel.h>
 #include <grub/mm.h>
+#include <grub/mm_private.h>
 #include <grub/memory.h>
 #include <grub/machine/console.h>
 #include <grub/machine/kernel.h>
@@ -50,49 +51,41 @@ grub_exit (void)
 }
 
 static grub_uint64_t modend;
-static int have_memory = 0;
 
 /* Helper for grub_machine_init.  */
 static int
 heap_init (grub_uint64_t addr, grub_uint64_t size, grub_memory_type_t type,
 	   void *data __attribute__ ((unused)))
 {
-  grub_uint64_t begin = addr, end = addr + size;
+  grub_uint64_t begin = addr, end;
 
 #if GRUB_CPU_SIZEOF_VOID_P == 4
   /* Restrict ourselves to 32-bit memory space.  */
   if (begin > GRUB_ULONG_MAX)
     return 0;
-  if (end > GRUB_ULONG_MAX)
-    end = GRUB_ULONG_MAX;
 #endif
 
   if (start_of_ram > begin)
     start_of_ram = begin;
 
-  if (type != GRUB_MEMORY_AVAILABLE)
+  /* Avoid DMA problems.  */
+  if (type != GRUB_MEMORY_AVAILABLE || begin >= 0xfe000000)
     return 0;
+  end = begin + grub_min (size, 0xfe000000 - begin);
 
   if (modend && begin < modend)
     {
-      if (begin < (grub_addr_t)_start)
-	{
-	  grub_mm_init_region ((void *) (grub_addr_t) begin, (grub_size_t) ((grub_addr_t)_start - begin));
-	  have_memory = 1;
-	}
+      grub_uint64_t lower_end = grub_min (end, (grub_addr_t) _start);
+
+      if (lower_end > begin)
+	grub_mm_init_region ((void *) (grub_addr_t) begin,
+			     (grub_size_t) (lower_end - begin));
       begin = modend;
     }
 
-  /* Avoid DMA problems.  */
-  if (end >= 0xfe000000)
-    end = 0xfe000000;
-
-  if (end <= begin)
-    return 0;
-
-  grub_mm_init_region ((void *) (grub_addr_t) begin, (grub_size_t) (end - begin));
-
-  have_memory = 1;
+  if (end > begin)
+    grub_mm_init_region ((void *) (grub_addr_t) begin,
+			 (grub_size_t) (end - begin));
 
   return 0;
 }
@@ -109,7 +102,7 @@ grub_machine_init (void)
   grub_video_coreboot_fb_early_init ();
 
   grub_machine_mmap_iterate (heap_init, NULL);
-  if (!have_memory)
+  if (!grub_mm_base)
     grub_fatal ("No memory found");
 
   grub_video_coreboot_fb_late_init ();
