@@ -103,6 +103,31 @@ check_short_read (grub_off_t size, int read_error, grub_err_t expected)
   grub_errno = GRUB_ERR_NONE;
 }
 
+static grub_ssize_t
+nul_read (grub_file_t file, char *buf,
+          grub_size_t len __attribute__ ((unused)))
+{
+  const char text[] = "x\0y\n";
+
+  *buf = text[file->offset];
+  return 1;
+}
+
+static void
+check_nul (void)
+{
+  struct grub_fs fs = { .fs_read = nul_read };
+  struct grub_file file = { .fs = &fs, .size = 4 };
+  char *line;
+
+  grub_errno = GRUB_ERR_NONE;
+  line = grub_file_getline (&file);
+  grub_test_assert (line == NULL && grub_errno == GRUB_ERR_BAD_FILE_TYPE,
+                    "accepted a NUL byte in a text file");
+  grub_free (line);
+  grub_errno = GRUB_ERR_NONE;
+}
+
 static void
 getline_test (void)
 {
@@ -125,6 +150,7 @@ getline_test (void)
   grub_procfs_unregister (&test_text);
   grub_errno = GRUB_ERR_NONE;
 
+  check_nul ();
   check_short_read (1, 0, GRUB_ERR_NONE);
   check_short_read (2, 0, GRUB_ERR_READ_ERROR);
   check_short_read (2, 1, GRUB_ERR_READ_ERROR);

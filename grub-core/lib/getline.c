@@ -39,6 +39,13 @@ grub_file_getline (grub_file_t file)
 
   while ((n = grub_file_read (file, &c, 1)) == 1)
     {
+      if (c == '\0')
+	{
+	  grub_error (GRUB_ERR_BAD_FILE_TYPE,
+		      N_("unexpected NUL byte in text file"));
+	  goto fail;
+	}
+
       if (c == '\n')
 	{
 	  if (pos > 0 && cmdline[pos - 1] == '\r')

@@ -65,8 +65,9 @@ void grub_menu_init_page (int nested, int edit,
 			  struct grub_term_screen_geometry *geo,
 			  struct grub_term_output *term);
 void grub_normal_init_page (struct grub_term_output *term, int y);
-/* Return an allocated line without its LF or CRLF terminator, or NULL on end of
-   file or error.  On error, grub_errno is set.  */
+/* Return an allocated text line without its LF or CRLF terminator, or NULL on
+   end of file or error.  Embedded NUL bytes are errors.  On error, grub_errno
+   is set.  */
 char *grub_file_getline (grub_file_t file);
 void grub_cmdline_run (int nested, int force_auth);
 
