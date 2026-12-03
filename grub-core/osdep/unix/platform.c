@@ -23,6 +23,10 @@
 #include <grub/util/misc.h>
 #include <grub/misc.h>
 #include <grub/i18n.h>
+#include <grub/charset.h>
+#include <grub/efi/api.h>
+#include <grub/gpt_partition.h>
+#include <grub/i386/pc/boot.h>
 #include <grub/emu/exec.h>
 #include <sys/types.h>
 #include <dirent.h>
@@ -82,14 +86,271 @@ get_ofpathname (const char *dev)
 		   dev);
 }
 
-static int
-grub_install_efi_is_registered (const char *efifile_path, int *registered)
+#ifdef __linux__
+struct grub_install_efi_partition
 {
+  grub_uint32_t number;
+  grub_efi_lba_t start;
+  grub_efi_lba_t size;
+  grub_uint8_t signature[16];
+  grub_uint8_t partmap_type;
+  grub_uint8_t signature_type;
+};
+
+struct grub_install_efi_registration_context
+{
+  const char *efifile_path;
+  const struct grub_install_efi_partition *partition;
+  int *registered;
+};
+
+static int
+grub_install_efi_get_partition (grub_device_t efidir_grub_dev,
+				struct grub_install_efi_partition *partition)
+{
+  grub_partition_t p = efidir_grub_dev->disk->partition;
+  int ret = 0;
+
+  if (!p || p->parent)
+    return EINVAL;
+
+  grub_memset (partition, 0, sizeof (*partition));
+  partition->number = p->number + 1;
+  partition->start = grub_partition_get_start (p)
+    >> (efidir_grub_dev->disk->log_sector_size - GRUB_DISK_SECTOR_BITS);
+  partition->size = grub_disk_native_sectors (efidir_grub_dev->disk)
+    >> (efidir_grub_dev->disk->log_sector_size - GRUB_DISK_SECTOR_BITS);
+
+  efidir_grub_dev->disk->partition = p->parent;
+  if (grub_strcmp (p->partmap->name, "msdos") == 0)
+    {
+      partition->partmap_type = 1;
+      partition->signature_type = 1;
+      ret = grub_disk_read (efidir_grub_dev->disk, 0,
+				     GRUB_BOOT_MACHINE_WINDOWS_NT_MAGIC,
+				     4, partition->signature);
+    }
+  else if (grub_strcmp (p->partmap->name, "gpt") == 0)
+    {
+      struct grub_gpt_partentry gptdata;
+
+      partition->partmap_type = 2;
+      partition->signature_type = 2;
+      ret = grub_disk_read (efidir_grub_dev->disk, p->offset, p->index,
+				     sizeof (gptdata), &gptdata);
+      if (!ret)
+	grub_memcpy (partition->signature, &gptdata.guid, 16);
+    }
+  else
+    ret = EINVAL;
+  efidir_grub_dev->disk->partition = p;
+
+  if (ret == EINVAL)
+    return ENOTSUP;
+  return ret ? EIO : 0;
+}
+
+static int
+grub_install_efi_char16_equal (grub_uint16_t c1, grub_uint16_t c2)
+{
+  if (c1 < 0x80 && c2 < 0x80)
+    return grub_tolower (c1) == grub_tolower (c2);
+  return c1 == c2;
+}
+
+static int
+grub_install_efi_file_path_matches (const grub_efi_file_path_device_path_t *file,
+				     grub_size_t node_length,
+				     const grub_uint16_t *path,
+				     grub_size_t path_length)
+{
+  const grub_uint8_t *file_path = (const grub_uint8_t *) file->path_name;
+  grub_size_t file_path_bytes = node_length - sizeof (file->header);
+  grub_size_t i;
+
+  if (file_path_bytes < (path_length + 1) * 2)
+    return 0;
+
+  for (i = 0; i < path_length; i++)
+    {
+      grub_uint16_t c = file_path[2 * i]
+	| ((grub_uint16_t) file_path[2 * i + 1] << 8);
+
+      if (!grub_install_efi_char16_equal (c, path[i]))
+	return 0;
+    }
+
+  return file_path[2 * path_length] == 0
+    && file_path[2 * path_length + 1] == 0;
+}
+
+static int
+grub_install_efi_hd_matches (const grub_efi_hard_drive_device_path_t *hd,
+				     const struct grub_install_efi_partition *partition)
+{
+  grub_size_t signature_size;
+
+  if (grub_le_to_cpu32 (hd->partition_number) != partition->number
+	  || grub_le_to_cpu64 (hd->partition_start) != partition->start
+	  || grub_le_to_cpu64 (hd->partition_size) != partition->size
+	  || hd->partmap_type != partition->partmap_type
+	  || hd->signature_type != partition->signature_type)
+    return 0;
+
+  signature_size = partition->signature_type == 1 ? 4 : 16;
+  return grub_memcmp (hd->partition_signature, partition->signature,
+			      signature_size) == 0;
+}
+
+static int
+grub_install_efi_load_option_matches (const void *data, grub_size_t size,
+				       const char *efifile_path,
+				       const struct grub_install_efi_partition *partition)
+{
+  /* EFI_LOAD_OPTION is followed by a UTF-16 description and a device path
+     list.  Parse the variable directly so registration checks do not depend
+     on efibootmgr's human-readable output.  */
+  const grub_uint8_t *bytes = data;
+  const grub_uint8_t *end = bytes + size;
+  const grub_uint8_t *description;
+  const grub_uint8_t *path_list;
+  const grub_efi_device_path_t *dp;
+  const grub_efi_hard_drive_device_path_t *hd = NULL;
+  grub_uint16_t *path16;
+  grub_size_t path16_length;
+  grub_uint16_t path_list_length;
+  int result = 0;
+
+  path16 = xmalloc ((grub_strlen (efifile_path)
+		     * GRUB_MAX_UTF16_PER_UTF8 + 1) * sizeof (*path16));
+  path16_length = grub_utf8_to_utf16 (
+    path16, grub_strlen (efifile_path) * GRUB_MAX_UTF16_PER_UTF8,
+    (const grub_uint8_t *) efifile_path, grub_strlen (efifile_path), NULL);
+
+  if (size < 6)
+    goto out;
+
+  grub_memcpy (&path_list_length, bytes + 4, sizeof (path_list_length));
+  path_list_length = grub_le_to_cpu16 (path_list_length);
+  description = bytes + 6;
+  while (description + 1 < end
+	 && (description[0] != 0 || description[1] != 0))
+    description += 2;
+  if (description + 2 > end)
+    goto out;
+
+  path_list = description + 2;
+  if (path_list_length < sizeof (grub_efi_device_path_t)
+      || path_list > end || path_list_length > (grub_size_t) (end - path_list))
+    goto out;
+
+  dp = (const grub_efi_device_path_t *) path_list;
+  end = path_list + path_list_length;
+  int file_seen = 0;
+  while ((const grub_uint8_t *) dp + sizeof (*dp) <= end)
+    {
+      grub_uint16_t node_length = GRUB_EFI_DEVICE_PATH_LENGTH (dp);
+
+      if (node_length < sizeof (*dp)
+	  || (const grub_uint8_t *) dp + node_length > end)
+	goto out;
+
+      if (GRUB_EFI_DEVICE_PATH_TYPE (dp) == GRUB_EFI_MEDIA_DEVICE_PATH_TYPE
+	  && GRUB_EFI_DEVICE_PATH_SUBTYPE (dp)
+	     == GRUB_EFI_HARD_DRIVE_DEVICE_PATH_SUBTYPE
+	  && node_length >= sizeof (grub_efi_hard_drive_device_path_t))
+	hd = (const grub_efi_hard_drive_device_path_t *) dp;
+      else if (GRUB_EFI_DEVICE_PATH_TYPE (dp)
+	       == GRUB_EFI_MEDIA_DEVICE_PATH_TYPE
+	       && GRUB_EFI_DEVICE_PATH_SUBTYPE (dp)
+	       == GRUB_EFI_FILE_PATH_DEVICE_PATH_SUBTYPE)
+	{
+	  if (!file_seen)
+	    {
+	      file_seen = 1;
+	      if (hd
+		  && grub_install_efi_file_path_matches (
+		       (const grub_efi_file_path_device_path_t *) dp,
+		       node_length, path16, path16_length)
+		  && grub_install_efi_hd_matches (hd, partition))
+		{
+		  result = 1;
+		  goto out;
+		}
+	    }
+	}
+
+      if (GRUB_EFI_END_ENTIRE_DEVICE_PATH (dp))
+	break;
+      if (GRUB_EFI_DEVICE_PATH_TYPE (dp) == GRUB_EFI_END_DEVICE_PATH_TYPE
+	  && GRUB_EFI_DEVICE_PATH_SUBTYPE (dp)
+	     == GRUB_EFI_END_THIS_DEVICE_PATH_SUBTYPE)
+	{
+	  hd = NULL;
+	  file_seen = 0;
+	}
+      dp = (const grub_efi_device_path_t *)
+	((const grub_uint8_t *) dp + node_length);
+    }
+
+out:
+  free (path16);
+  return result;
+}
+
+static int
+grub_install_efi_registration_hook (const void *data, grub_size_t size,
+					    void *hook_data)
+{
+  struct grub_install_efi_registration_context *context = hook_data;
+
+  if (grub_install_efi_load_option_matches (
+	data, size, context->efifile_path, context->partition))
+    {
+      if (verbosity)
+	grub_util_info (_("EFI already registered: path = `%s'"),
+			context->efifile_path);
+      ++*context->registered;
+      return 1;
+    }
+
+  return 0;
+}
+#endif
+
+static int
+grub_install_efi_is_registered (grub_device_t efidir_grub_dev,
+				 const char *efifile_path, int *registered)
+{
+#ifdef __linux__
+  struct grub_install_efi_partition partition;
+  int ret;
+
+  ret = grub_install_efi_get_partition (efidir_grub_dev, &partition);
+  if (ret)
+    {
+      grub_util_warn (_("Unable to determine the ESP identity: %s"),
+		      strerror (ret));
+      grub_errno = GRUB_ERR_NONE;
+      return 0;
+    }
+
+  struct grub_install_efi_registration_context context = {
+    efifile_path, &partition, registered
+  };
+
+  ret = grub_install_efi_for_each_variable (
+	grub_install_efi_registration_hook, &context);
+  if (ret)
+    grub_util_warn (_("Unable to inspect EFI boot entries: %s"),
+		    strerror (ret));
+#else
   int fd;
   pid_t pid = grub_util_exec_pipe ((const char * []){ "efibootmgr", NULL }, &fd);
   char *line = NULL;
   size_t len = 0;
-  int rc = 0;
+
+  (void) efidir_grub_dev;
 
   if (!pid)
     {
@@ -108,30 +369,24 @@ grub_install_efi_is_registered (const char *efifile_path, int *registered)
 
   line = xmalloc (80);
   len = 80;
-  while (1)
+  while (getline (&line, &len, fp) != -1)
     {
-      int ret;
-      ret = getline (&line, &len, fp);
-      if (ret == -1)
-	break;
-      if (grub_memcmp (line, "Boot", sizeof ("Boot") - 1) != 0
-	  || line[sizeof ("Boot") - 1] < '0'
-	  || line[sizeof ("Boot") - 1] > '9')
-	continue;
-      if (!strcasestr (line, efifile_path))
-	continue;
-
-      if (verbosity)
-        {
-          grub_util_info (_("EFI already registered: path = `%s'"), efifile_path);
-        }
-
-      ++(*registered);
+      if (grub_memcmp (line, "Boot", sizeof ("Boot") - 1) == 0
+	  && line[sizeof ("Boot") - 1] >= '0'
+	  && line[sizeof ("Boot") - 1] <= '9'
+	  && strcasestr (line, efifile_path))
+	{
+	  if (verbosity)
+	    grub_util_info (_("EFI already registered: path = `%s'"),
+			    efifile_path);
+	  ++*registered;
+	}
     }
 
   free (line);
   fclose (fp);
-  return rc;
+#endif
+  return 0;
 }
 
 int
@@ -157,7 +412,8 @@ grub_install_register_efi (grub_device_t efidir_grub_dev,
   grub_util_exec ((const char * []){ "modprobe", "-q", "efivars", NULL });
 #endif
   int registered = 0;
-  ret = grub_install_efi_is_registered (efifile_path, &registered);
+  ret = grub_install_efi_is_registered (efidir_grub_dev, efifile_path,
+					&registered);
   if (ret)
     return ret;
 
