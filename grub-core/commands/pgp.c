@@ -30,8 +30,9 @@
  *
  * Supported: binary (unarmored) v4 and v6 keys and binary-document
  * signatures (type 0x00); RSA, DSA for v4 only, and composite
- * ML-DSA-65+Ed25519 for v6 only; SHA2 and SHA3-256/512 hashes.  Keys with
- * other algorithms, including native EdDSA, are skipped.
+ * ML-DSA-65+Ed25519 and ML-DSA-87+Ed448 for v6 only; SHA2 and SHA3-256/512
+ * hashes.  Keys with other algorithms, including native EdDSA, are
+ * skipped.
  *
  * Known limitations:
  *  - Certificates are not validated: binding signatures, key flags,
@@ -122,6 +123,7 @@ static const struct grub_arg_option options[] =
 #define GRUB_PGP_PK_RSA_SIGN		3
 #define GRUB_PGP_PK_DSA			17
 #define GRUB_PGP_PK_MLDSA65_ED25519	30
+#define GRUB_PGP_PK_MLDSA87_ED448	31
 
 /* Hash algorithms (RFC 9580, section 9.5).  */
 #define GRUB_PGP_HASH_MD5		1
@@ -331,6 +333,9 @@ struct pgp_composite
 static const struct pgp_composite pgp_mldsa65_ed25519 =
   { "Ed25519", "sha512", 32, 64, "dilithium3", 1952, 3309 };
 
+static const struct pgp_composite pgp_mldsa87_ed448 =
+  { "Ed448", "shake256", 57, 114, "dilithium5", 2592, 4627 };
+
 /*
  * Composite signatures must use a digest of at least 256 bits
  * (RFC 9980, section 5.3.1).
@@ -393,12 +398,17 @@ struct
     },
     /*
      * RFC 9980, section 5.3: v6 only.  Native EdDSA algorithms are not
-     * supported, so the Ed25519 component never verifies on its own.
+     * supported, so the EdDSA component never verifies on its own.
      */
     [GRUB_PGP_PK_MLDSA65_ED25519] = {
       .name = "mldsa65-ed25519",
       .versions = GRUB_PGP_ALLOW_V6,
       .composite = &pgp_mldsa65_ed25519
+    },
+    [GRUB_PGP_PK_MLDSA87_ED448] = {
+      .name = "mldsa87-ed448",
+      .versions = GRUB_PGP_ALLOW_V6,
+      .composite = &pgp_mldsa87_ed448
     }
   };
 
