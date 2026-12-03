@@ -25,3 +25,9 @@ EOF
     exit 1
 fi
 printf '%s\n' "$output" | grep 'unexpected end of file'
+
+# Do not accept only the prefix of a line containing a NUL byte.
+if output=$(printf 'echo x\000y\n' | LC_ALL=C @builddir@/grub-script-check 2>&1); then
+    exit 1
+fi
+printf '%s\n' "$output" | grep 'unexpected NUL byte in text file'

@@ -118,6 +118,13 @@ get_config_line (char **line, int cont __attribute__ ((unused)), void *data)
 			 strerror (errno));
     }
 
+  if (memchr (cmdline, '\0', curread))
+    {
+      free (cmdline);
+      return grub_error (GRUB_ERR_BAD_FILE_TYPE,
+			 N_("unexpected NUL byte in text file"));
+    }
+
   if (ctx->arguments.verbose)
     grub_printf ("%s", cmdline);
 
