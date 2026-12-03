@@ -192,43 +192,22 @@ grub_utf8_to_ucs4_alloc (const char *msg, grub_uint32_t **unicode_msg,
   return msg_len;
 }
 
-/* Convert a (possibly null-terminated) UTF-8 string of at most SRCSIZE
-   bytes (if SRCSIZE is -1, it is ignored) in length to a UCS-4 string.
-   Return the number of characters converted. DEST must be able to hold
-   at least DESTSIZE characters.
-   If SRCEND is not NULL, then *SRCEND is set to the next byte after the
-   last byte used in SRC.  */
+/* Convert a (possibly null-terminated) UTF-8 string of at most SRCSIZE bytes
+   (if SRCSIZE is -1, it is ignored) in length to a UCS-4 string.  Return the
+   number of scalars written to DEST, which holds at least DESTSIZE scalars.
+   Replace invalid prefixes with '?'.  If SRCEND is not NULL, set *SRCEND to the
+   next unconsumed byte.  */
 grub_size_t
 grub_utf8_to_ucs4 (grub_uint32_t *dest, grub_size_t destsize,
 		   const grub_uint8_t *src, grub_size_t srcsize,
 		   const grub_uint8_t **srcend)
 {
   grub_uint32_t *p = dest;
-  int count = 0;
-  grub_uint32_t code = 0;
-
-  if (srcend)
-    *srcend = src;
 
   while (srcsize && destsize)
     {
-      int was_count = count;
-      if (srcsize != (grub_size_t)-1)
-	srcsize--;
-      if (!grub_utf8_process (*src++, &code, &count))
-	{
-	  code = '?';
-	  count = 0;
-	  /* Character c may be valid, don't eat it.  */
-	  if (was_count)
-	    {
-	      src--;
-	      if (srcsize != (grub_size_t) -1)
-		srcsize++;
-	    }
-	}
-      if (count != 0)
-	continue;
+      grub_uint32_t code = grub_utf8_next (&src, &srcsize);
+
       if (code == 0)
 	break;
       *p++ = code;

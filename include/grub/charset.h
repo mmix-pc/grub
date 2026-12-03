@@ -49,76 +49,59 @@
 #define GRUB_UTF16_LOWER_SURROGATE(code) \
   (0xDC00 | (((code) - GRUB_UCS2_LIMIT) & 0x3ff))
 
-/* Process one character from UTF8 sequence.
-   At beginning set *code = 0, *count = 0. Returns 0 on failure and
-   1 on success. *count holds the number of trailing bytes.  */
+/* Process one byte of a UTF-8 sequence.  Initially set *count to zero.  Return
+   1 for a valid prefix or complete scalar, and 0 on failure.  *count holds the
+   number of remaining continuation bytes.  */
 static inline int
 grub_utf8_process (grub_uint8_t c, grub_uint32_t *code, int *count)
 {
   if (*count)
     {
-      if ((c & GRUB_UINT8_2_LEADINGBITS) != GRUB_UINT8_1_LEADINGBIT)
-	{
-	  *count = 0;
-	  /* invalid */
-	  return 0;
-	}
-      else
-	{
-	  *code <<= 6;
-	  *code |= (c & GRUB_UINT8_6_TRAILINGBITS);
-	  (*count)--;
-	  /* Overlong.  */
-	  if ((*count == 1 && *code <= 0x1f)
-	      || (*count == 2 && *code <= 0xf))
-	    {
-	      *code = 0;
-	      *count = 0;
-	      return 0;
-	    }
-	  if (*count == 0
-	      && (*code > 0x10ffff || (*code >= 0xd800 && *code <= 0xdfff)))
-	    {
-	      *code = 0;
-	      return 0;
-	    }
-	  return 1;
-	}
-    }
+      if (c < 0x80 || c > 0xbf)
+	goto invalid;
 
-  if ((c & GRUB_UINT8_1_LEADINGBIT) == 0)
-    {
-      *code = c;
+      if (*count == 3
+	  && ((*code == 0 && c < 0x90) || (*code == 4 && c > 0x8f)))
+	goto invalid;
+
+      /* After the first continuation byte of a four-byte sequence, *code is at
+         least 0x10.  Thus these prefixes identify three-byte sequences
+         only.  */
+      if (*count == 2
+	  && ((*code == 0 && c < 0xa0) || (*code == 0xd && c > 0x9f)))
+	goto invalid;
+
+      *code = (*code << 6) | (c & GRUB_UINT8_6_TRAILINGBITS);
+      (*count)--;
       return 1;
     }
-  if ((c & GRUB_UINT8_3_LEADINGBITS) == GRUB_UINT8_2_LEADINGBITS)
+
+  if (c <= 0x7f)
+    *code = c;
+  else if (c >= 0xc2 && c <= 0xdf)
     {
       *count = 1;
       *code = c & GRUB_UINT8_5_TRAILINGBITS;
-      /* Overlong */
-      if (*code <= 1)
-	{
-	  *count = 0;
-	  *code = 0;
-	  return 0;
-	}
-      return 1;
     }
-  if ((c & GRUB_UINT8_4_LEADINGBITS) == GRUB_UINT8_3_LEADINGBITS)
+  else if (c >= 0xe0 && c <= 0xef)
     {
       *count = 2;
       *code = c & GRUB_UINT8_4_TRAILINGBITS;
-      return 1;
     }
-  if ((c & GRUB_UINT8_5_LEADINGBITS) == GRUB_UINT8_4_LEADINGBITS)
+  else if (c >= 0xf0 && c <= 0xf4)
     {
       *count = 3;
       *code = c & GRUB_UINT8_3_TRAILINGBITS;
-      return 1;
     }
+  else
+    goto invalid;
+  return 1;
+
+ invalid:
+  *count = 0;
+  *code = 0;
   return 0;
 }
-
 
 /* Check a (possibly null-terminated) UTF-8 string of at most SRCSIZE bytes (if
    SRCSIZE is -1, it is ignored).  */
@@ -143,47 +126,54 @@ grub_is_valid_utf8 (const grub_uint8_t *src, grub_size_t srcsize)
   return count == 0;
 }
 
-/* Convert a (possibly null-terminated) UTF-8 string of at most SRCSIZE
-   bytes (if SRCSIZE is -1, it is ignored) in length to a UTF-16 string.
-   Return the number of characters converted. DEST must be able to hold
-   at least DESTSIZE characters. If an invalid sequence is found, it is
-   replaced by a question mark ('?').
-   If SRCEND is not NULL, then *SRCEND is set to the next byte after the
-   last byte used in SRC.  */
+/* Consume one scalar from nonempty input, replacing an invalid prefix with a
+   question mark.  Leave the first byte outside that prefix for the next
+   call.  */
+static inline grub_uint32_t
+grub_utf8_next (const grub_uint8_t **src, grub_size_t *srcsize)
+{
+  const grub_uint8_t *start = *src;
+  grub_uint32_t code = 0;
+  int count = 0;
+
+  do
+    {
+      if (!grub_utf8_process (**src, &code, &count))
+	{
+	  if (*src != start)
+	    return '?';
+	  code = '?';
+	}
+      (*src)++;
+      if (*srcsize != (grub_size_t) -1)
+	(*srcsize)--;
+    }
+  while (count && *srcsize);
+
+  return count ? '?' : code;
+}
+
+/* Convert a (possibly null-terminated) UTF-8 string of at most SRCSIZE bytes
+   (if SRCSIZE is -1, it is ignored) in length to a UTF-16 string.  Return the
+   number of UTF-16 code units written to DEST, which holds at least DESTSIZE
+   code units.  Replace invalid prefixes with '?'.  If SRCEND is not NULL, set
+   *SRCEND to the next unconsumed byte.  */
 static inline grub_size_t
 grub_utf8_to_utf16 (grub_uint16_t *dest, grub_size_t destsize,
 		    const grub_uint8_t *src, grub_size_t srcsize,
 		    const grub_uint8_t **srcend)
 {
   grub_uint16_t *p = dest;
-  int count = 0;
-  grub_uint32_t code = 0;
-
-  if (srcend)
-    *srcend = src;
 
   while (srcsize && destsize)
     {
-      int was_count = count;
-      if (srcsize != (grub_size_t)-1)
-	srcsize--;
-      if (!grub_utf8_process (*src++, &code, &count))
-	{
-	  code = '?';
-	  count = 0;
-	  /* Character c may be valid, don't eat it.  */
-	  if (was_count)
-	    {
-	      src--;
-	      if (srcsize != (grub_size_t) -1)
-		srcsize++;
-	    }
-	}
-      if (count != 0)
-	continue;
-      if (code == 0)
+      const grub_uint8_t *next = src;
+      grub_uint32_t code = grub_utf8_next (&next, &srcsize);
+
+      if (code >= GRUB_UCS2_LIMIT && destsize < 2)
 	break;
-      if (destsize < 2 && code >= GRUB_UCS2_LIMIT)
+      src = next;
+      if (code == 0)
 	break;
       if (code >= GRUB_UCS2_LIMIT)
 	{
