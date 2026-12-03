@@ -4199,6 +4199,7 @@ Modules can be loaded via the @command{insmod} (@pxref{insmod}) command.
 * drivemap_module::
 * dsa_sexp_test_module::
 * echo_module::
+* eddsa_sexp_test_module::
 * efi_gop_module::
 * efibootnext_module::
 * efiemu_module::
@@ -4234,12 +4235,14 @@ Modules can be loaded via the @command{insmod} (@pxref{insmod}) command.
 * gcry_crc_module::
 * gcry_des_module::
 * gcry_dsa_module::
+* gcry_ecc_module::
 * gcry_gost28147_module::
 * gcry_gostr3411_94_module::
 * gcry_idea_module::
 * gcry_keccak_module::
 * gcry_md4_module::
 * gcry_md5_module::
+* gcry_pubkey_dilithium_module::
 * gcry_rfc2268_module::
 * gcry_rijndael_module::
 * gcry_rmd160_module::
@@ -4324,6 +4327,7 @@ Modules can be loaded via the @command{insmod} (@pxref{insmod}) command.
 * minix3_module::
 * minix3_be_module::
 * minix_be_module::
+* mldsa_test_module::
 * mmap_module::
 * morse_module::
 * mpi_module::
@@ -4805,6 +4809,11 @@ This module provides a test of the libgcrypt DSA functionality in GRUB.
 This module provides support for the @command{echo} to display a line of text.
 @xref{echo} for more information.
 
+@node eddsa_sexp_test_module
+@section eddsa_sexp_test
+This module provides a test of the libgcrypt EdDSA (Ed25519 and Ed448)
+signature verification functionality in GRUB.
+
 @node efi_gop_module
 @section efi_gop
 This module provides support for the UEFI video output protocol "Graphics
@@ -4988,6 +4997,13 @@ This GRUB module is based on libgcrypt.
 This module provides support for the Digital Signature Algorithm (DSA) cipher.
 This GRUB module is based on libgcrypt.
 
+@node gcry_ecc_module
+@section gcry_ecc
+This module provides support for elliptic curve cryptography (ECC) signature
+verification, including EdDSA (Ed25519 and Ed448). The pgp module
+uses it for the Ed25519 component of composite ML-DSA-65+Ed25519 signatures.
+This GRUB module is based on libgcrypt.
+
 @node gcry_gost28147_module
 @section gcry_gost28147
 This module provides support for the GOST 28147-89 cipher.
@@ -5020,6 +5036,15 @@ This GRUB module is based on libgcrypt.
 @section gcry_md5
 This module provides support for the Message Digest 5 (MD5) message digest.
 If security is a concern, MD5 has known vulnerabilities and is not recommended.
+This GRUB module is based on libgcrypt.
+
+@node gcry_pubkey_dilithium_module
+@section gcry_pubkey_dilithium
+This module provides support for Module-Lattice-Based Digital Signature
+Algorithm (ML-DSA, FIPS 204) signature verification, with the ML-DSA-44,
+ML-DSA-65 and ML-DSA-87 parameter sets. It is used by the appendedsig
+module for ML-DSA signatures, and by the pgp module for the
+ML-DSA-65 component of composite ML-DSA-65+Ed25519 signatures.
 This GRUB module is based on libgcrypt.
 
 @node gcry_rfc2268_module
@@ -5536,6 +5561,11 @@ This module provides support for the Minix filesystem, version 1 big-endian.
 Note: This module is not allowed in lockdown mode, @pxref{Lockdown} for more
 information.
 
+@node mldsa_test_module
+@section mldsa_test
+This module provides a test of the libgcrypt ML-DSA (ML-DSA-44, ML-DSA-65 and
+ML-DSA-87) signature verification functionality in GRUB.
+
 @node mmap_module
 @section mmap
 This module provides support for mapping or unmapping devices or files into
@@ -5836,8 +5866,9 @@ the PCI configuration registers in hexadecimal of a specified PCI device
 @section pgp
 This module provides support for the commands: @command{verify_detached},
 @command{trust}, @command{list_trusted}, @command{distrust} associated with
-digital signature checking via the "Open Pretty Good Privacy" (PGP) protocol /
-RFC 4880 using a provided public key. This module also uses / sets
+digital signature checking via the "Open Pretty Good Privacy" (PGP) protocol
+(RFC 4880 and RFC 9580, with post-quantum algorithms from RFC 9980) using a
+provided public key. This module also uses / sets
 environment variable @code{check_signatures}. @xref{verify_detached},
 @ref{trust}, @ref{list_trusted}, @ref{distrust}, and @ref{check_signatures}.
 
@@ -5883,7 +5914,8 @@ This module provides support for showing file loading progress to the terminal.
 
 @node pubkey_module
 @section pubkey
-This module provides supporting functions for using RSA and DSA public keys.
+This module provides supporting functions for using libgcrypt public-key
+algorithms such as RSA, DSA and ECC.
 This GRUB module is based on libgcrypt.
 
 @node pxe_module
@@ -7635,10 +7667,29 @@ Note: The command is not allowed when lockdown is enforced (@pxref{Lockdown}).
 
 @deffn Command distrust pubkey_id
 Remove public key @var{pubkey_id} from GRUB's keyring of trusted keys.
-@var{pubkey_id} is the last four bytes (eight hexadecimal digits) of
-the GPG v4 key id, which is also the output of @command{list_trusted}
-(@pxref{list_trusted}).  Outside of GRUB, the key id can be obtained
-using @code{gpg --fingerprint}).
+@var{pubkey_id} identifies the key or any of its subkeys, and is one of:
+
+@itemize
+@item the full fingerprint, as printed by @command{list_trusted}
+(@pxref{list_trusted});
+@item the 64-bit key id (16 hexadecimal digits);
+@item the 32-bit short key id (8 hexadecimal digits).
+@end itemize
+
+For a v4 key, the key id and short key id are the last 16 and last 8
+hexadecimal digits of the fingerprint.  For a v6 key, they are the first
+16 and first 8 hexadecimal digits.  Upper and lower case are both
+accepted, and spaces are ignored, so a fingerprint copied from the output
+of @command{list_trusted} can be given with or without quotes.  A
+leading @samp{0x} is ignored.  At least 8 hexadecimal digits are needed,
+so leading zeros cannot be left out.  Outside of
+GRUB, the fingerprint can be obtained using @code{gpg --fingerprint} or
+@code{sq inspect}.
+
+The whole key is removed, including all of its subkeys, and so is every
+other copy of it that was trusted.  Short key ids are easy to forge, so
+if @var{pubkey_id} matches more than one trusted key, @command{distrust}
+fails and removes nothing; use the full fingerprint instead.
 These keys are used to validate signatures when environment variable
 @code{check_signatures} is set to @code{enforce}
 (@pxref{check_signatures}), and by some invocations of
@@ -8088,11 +8139,12 @@ environment block.
 @subsection list_trusted
 
 @deffn Command list_trusted
-List all public keys trusted by GRUB for validating signatures.
-The output is in GPG's v4 key fingerprint format (i.e., the output of
-@code{gpg --fingerprint}).  The least significant four bytes (last
-eight hexadecimal digits) can be used as an argument to
-@command{distrust} (@pxref{distrust}).
+List all public keys and subkeys trusted by GRUB for validating
+signatures, one fingerprint per line in groups of four hexadecimal digits.
+A v4 key has a 20-byte (40 hexadecimal digit) fingerprint, as printed by
+@code{gpg --fingerprint}, and a v6 key a 32-byte (64 hexadecimal digit)
+fingerprint.  A fingerprint can be given to @command{distrust}
+(@pxref{distrust}) to remove the key.
 @xref{Using GPG-style digital signatures}, for more information about uses for
 these keys.
 @end deffn
@@ -9289,8 +9341,10 @@ signatures when environment variable @code{check_signatures} is set to
 must itself be properly signed.  The @option{--skip-sig} option can be
 used to disable signature-checking when reading @var{pubkey_file}
 itself. It is expected that @option{--skip-sig} is useful for testing
-and manual booting. @xref{Using GPG-style digital signatures}, for more
-information.
+and manual booting.  Keys and subkeys that use an algorithm GRUB does not
+support are skipped; if @var{pubkey_file} contains no supported key,
+@command{trust} fails and no key is added.  @xref{Using GPG-style digital
+signatures}, for more information.
 @end deffn
 
 
@@ -9962,21 +10016,79 @@ may halt or otherwise impact the boot process.
 
 An initial trusted public key can be embedded within the GRUB @file{core.img}
 using the @code{--pubkey} option to @command{grub-install}
-(@pxref{Invoking grub-install}).
+(@pxref{Invoking grub-install}).  GRUB stops with an error at startup if
+the embedded key file has no key with a supported algorithm.
+
+While signatures are enforced, GRUB verifies every module it loads, so
+the modules needed to verify signatures cannot be loaded on demand.
+Build them into @file{core.img} with the @option{--modules} option of
+@command{grub-install}: the pgp module, and the public-key modules for
+the trusted keys, which are gcry_rsa for RSA keys, gcry_dsa for DSA
+keys, and both gcry_ecc and gcry_pubkey_dilithium for composite ML-DSA
+keys.  The SHA-1, SHA-2 and SHA-3 hash modules are dependencies of the
+pgp module, so they are included with it.
 
 GRUB uses GPG-style detached signatures (meaning that a file
-@file{foo.sig} will be produced when file @file{foo} is signed), and
-currently supports the DSA and RSA signing algorithms. A signing key
-can be generated as follows:
+@file{foo.sig} will be produced when file @file{foo} is signed).  Keys
+and signatures must be in binary OpenPGP format, not ASCII armored, and
+signatures must be binary document signatures (not text mode).  GRUB
+supports version 4 (RFC 4880) and version 6 (RFC 9580) keys and
+signatures with the following public-key algorithms:
+
+@itemize
+@item RSA, for v4 and v6.
+@item DSA, for v4 only.  DSA is deprecated by RFC 9580.
+@item ML-DSA-65+Ed25519, a composite post-quantum algorithm (RFC 9980),
+for v6 only.  A signature is valid only if both its ML-DSA-65 and its
+Ed25519 component signatures are valid.
+@end itemize
+
+Native EdDSA keys (Ed25519 and Ed448, including the EdDSA keys created
+by default by recent versions of GnuPG) and ECDSA keys are not
+supported.  Keys and subkeys with unsupported algorithms are skipped
+when a public key file is read.
+
+Signatures may use the SHA-224, SHA-256, SHA-384, SHA-512, SHA3-256 and
+SHA3-512 hash algorithms.  ML-DSA-65+Ed25519 signatures must use a hash
+of at least 256 bits, so SHA-224 is rejected for them.  SHA-1 and
+RIPEMD-160 are accepted for v4 signatures only, and are deprecated.  MD5
+signatures are rejected.
+
+An RSA signing key can be generated with GnuPG and exported in binary
+format as follows:
 
 @example
-gpg --gen-key
+@group
+gpg --quick-generate-key "GRUB signing key" rsa3072 sign
+gpg --export "GRUB signing key" > grub.pub
+@end group
 @end example
 
 An individual file can be signed as follows:
 
 @example
 gpg --detach-sign /path/to/file
+@end example
+
+An ML-DSA-65+Ed25519 signing key can be generated with a version of
+Sequoia PGP's @command{sq} that supports RFC 9980, and its certificate
+exported in binary format, as follows, where @var{fingerprint} is the
+fingerprint printed by @command{sq key generate}:
+
+@example
+@group
+sq key generate --own-key --profile rfc9580 \
+  --cipher-suite mldsa65-ed25519 --name "GRUB signing key"
+sq cert export --cert @var{fingerprint} --output grub.asc
+sq packet dearmor --output grub.pub grub.asc
+@end group
+@end example
+
+An individual file can then be signed as follows:
+
+@example
+sq sign --signer @var{fingerprint} --binary \
+  --signature-file /path/to/file.sig /path/to/file
 @end example
 
 For successful validation of all of GRUB's subcomponents and the
