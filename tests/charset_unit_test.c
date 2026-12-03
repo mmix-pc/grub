@@ -132,12 +132,39 @@ utf8_scalar_test (void)
 }
 
 static void
+ucs4_to_utf8_test (void)
+{
+  static const grub_uint32_t src[] =
+    { 0x7f, 0x80, 0x800, 0xd800, 0xdfff, 0x10ffff, 0x110000, 0xffffffff };
+  static const grub_uint8_t expected[] =
+    { 0x7f, 0xc2, 0x80, 0xe0, 0xa0, 0x80, '?', '?',
+      0xf4, 0x8f, 0xbf, 0xbf, '?', '?', 0 };
+  grub_uint8_t dest[sizeof (expected)];
+  grub_size_t len;
+
+  grub_test_assert (grub_get_num_of_utf8_bytes (src, ARRAY_SIZE (src))
+		    == sizeof (expected) - 1, "incorrect UTF-8 length");
+  grub_memset (dest, 0x7f, sizeof (dest));
+  len = grub_ucs4_to_utf8 (src, ARRAY_SIZE (src), dest, 0);
+  grub_test_assert (len == 0 && dest[0] == 0x7f,
+		    "write to a zero-sized destination");
+  len = grub_ucs4_to_utf8 (src, ARRAY_SIZE (src), dest, sizeof (dest));
+  grub_test_assert (len == sizeof (expected) - 1
+		    && grub_memcmp (dest, expected, sizeof (expected)) == 0,
+		    "incorrect UTF-8 encoding");
+  grub_test_assert (grub_encode_utf8_character (dest, dest + sizeof (dest),
+					       0x110000) == -1,
+		    "encoded a value beyond Unicode's maximum");
+}
+
+static void
 charset_test (void)
 {
   charset_validation_test ();
   utf8_to_utf16_test ();
   utf8_to_ucs4_test ();
   utf8_scalar_test ();
+  ucs4_to_utf8_test ();
 }
 
 GRUB_UNIT_TEST ("charset_test", charset_test);

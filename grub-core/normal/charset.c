@@ -54,51 +54,59 @@
 #include "widthspec.h"
 #endif
 
+/* Return the number of bytes in a scalar's UTF-8 encoding, or zero.  */
+static unsigned int
+utf8_length (grub_uint32_t code)
+{
+  if (code <= 0x7f)
+    return 1;
+  if (code <= 0x7ff)
+    return 2;
+  if (code >= 0xd800 && code <= 0xdfff)
+    return 0;
+  if (code <= 0xffff)
+    return 3;
+  if (code <= 0x10ffff)
+    return 4;
+  return 0;
+}
+
 /* Returns -2 if not enough space, -1 on invalid character.  */
 grub_ssize_t
 grub_encode_utf8_character (grub_uint8_t *dest, grub_uint8_t *destend,
 			    grub_uint32_t code)
 {
+  unsigned int len = utf8_length (code);
+
   if (dest >= destend)
     return -2;
-  if (code <= 0x007F)
-    {
-      *dest++ = code;
-      return 1;
-    }
-  if (code <= 0x07FF)
-    {
-      if (dest + 1 >= destend)
-	return -2;
-      *dest++ = (code >> 6) | 0xC0;
-      *dest++ = (code & 0x3F) | 0x80;
-      return 2;
-    }
-  if ((code >= 0xDC00 && code <= 0xDFFF)
-      || (code >= 0xD800 && code <= 0xDBFF))
-    {
-      /* No surrogates in UCS-4... */
-      return -1;
-    }
-  if (code < 0x10000)
-    {
-      if (dest + 2 >= destend)
-	return -2;
-      *dest++ = (code >> 12) | 0xE0;
-      *dest++ = ((code >> 6) & 0x3F) | 0x80;
-      *dest++ = (code & 0x3F) | 0x80;
-      return 3;
-    }
-  {
-    if (dest + 3 >= destend)
-      return -2;
-    *dest++ = (code >> 18) | 0xF0;
-    *dest++ = ((code >> 12) & 0x3F) | 0x80;
-    *dest++ = ((code >> 6) & 0x3F) | 0x80;
-    *dest++ = (code & 0x3F) | 0x80;
-    return 4;
-  }
+  if (len == 0)
+    return -1;
+  if ((grub_size_t) (destend - dest) < len)
+    return -2;
 
+  switch (len)
+    {
+    case 1:
+      dest[0] = code;
+      break;
+    case 2:
+      dest[0] = (code >> 6) | 0xc0;
+      dest[1] = (code & 0x3f) | 0x80;
+      break;
+    case 3:
+      dest[0] = (code >> 12) | 0xe0;
+      dest[1] = ((code >> 6) & 0x3f) | 0x80;
+      dest[2] = (code & 0x3f) | 0x80;
+      break;
+    case 4:
+      dest[0] = (code >> 18) | 0xf0;
+      dest[1] = ((code >> 12) & 0x3f) | 0x80;
+      dest[2] = ((code >> 6) & 0x3f) | 0x80;
+      dest[3] = (code & 0x3f) | 0x80;
+      break;
+    }
+  return len;
 }
 
 /* Convert UCS-4 to UTF-8.  */
@@ -107,8 +115,12 @@ grub_ucs4_to_utf8 (const grub_uint32_t *src, grub_size_t size,
 		   grub_uint8_t *dest, grub_size_t destsize)
 {
   /* Keep last char for \0.  */
-  grub_uint8_t *destend = dest + destsize - 1;
+  grub_uint8_t *destend;
   grub_uint8_t *dest0 = dest;
+
+  if (destsize == 0)
+    return 0;
+  destend = dest + destsize - 1;
 
   while (size-- && dest < destend)
     {
@@ -128,33 +140,18 @@ grub_ucs4_to_utf8 (const grub_uint32_t *src, grub_size_t size,
   return dest - dest0;
 }
 
-/* Returns the number of bytes the string src would occupy is converted
-   to UTF-8, excluding trailing \0.  */
+/* Return the UTF-8 length, excluding the terminating NUL.  Invalid scalars are
+   represented by a question mark.  */
 grub_size_t
 grub_get_num_of_utf8_bytes (const grub_uint32_t *src, grub_size_t size)
 {
-  grub_size_t remaining;
-  const grub_uint32_t *ptr;
   grub_size_t cnt = 0;
 
-  remaining = size;
-  ptr = src;
-  while (remaining--)
+  while (size--)
     {
-      grub_uint32_t code = *ptr++;
+      unsigned int len = utf8_length (*src++);
 
-      if (code <= 0x007F)
-	cnt++;
-      else if (code <= 0x07FF)
-	cnt += 2;
-      else if ((code >= 0xDC00 && code <= 0xDFFF)
-	       || (code >= 0xD800 && code <= 0xDBFF))
-	/* No surrogates in UCS-4... */
-	cnt++;
-      else if (code < 0x10000)
-	cnt += 3;
-      else
-	cnt += 4;
+      cnt += len ? len : 1;
     }
   return cnt;
 }
