@@ -135,19 +135,17 @@ grub_cmd_devicetree (grub_command_t cmd __attribute__ ((unused)),
   void *blob = NULL;
   grub_off_t size;
 
-  if (loaded_fdt)
-    grub_free (loaded_fdt);
-  loaded_fdt = NULL;
-
   /* No arguments means "use firmware FDT".  */
   if (argc == 0)
     {
+      grub_free (loaded_fdt);
+      loaded_fdt = NULL;
       return GRUB_ERR_NONE;
     }
 
   dtb = grub_file_open (argv[0], GRUB_FILE_TYPE_DEVICE_TREE_IMAGE);
   if (!dtb)
-    goto out;
+    return grub_errno;
 
   size = grub_file_size (dtb);
   if (size > GRUB_UINT_MAX || size > GRUB_SSIZE_MAX)
@@ -173,15 +171,23 @@ grub_cmd_devicetree (grub_command_t cmd __attribute__ ((unused)),
     }
 
 out:
-  if (dtb)
+  if (grub_errno != GRUB_ERR_NONE)
+    {
+      struct grub_error_saved saved_err;
+
+      grub_error_save (&saved_err);
+      grub_file_close (dtb);
+      grub_error_load (&saved_err);
+    }
+  else
     grub_file_close (dtb);
 
-  if (blob)
+  if (grub_errno != GRUB_ERR_NONE)
+    grub_free (blob);
+  else
     {
-      if (grub_errno == GRUB_ERR_NONE)
-	loaded_fdt = blob;
-      else
-	grub_free (blob);
+      grub_free (loaded_fdt);
+      loaded_fdt = blob;
     }
 
   return grub_errno;
