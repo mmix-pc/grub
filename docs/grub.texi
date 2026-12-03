@@ -5001,7 +5001,8 @@ This GRUB module is based on libgcrypt.
 @section gcry_ecc
 This module provides support for elliptic curve cryptography (ECC) signature
 verification, including EdDSA (Ed25519 and Ed448). The pgp module
-uses it for the Ed25519 component of composite ML-DSA-65+Ed25519 signatures.
+uses it for the EdDSA component of composite ML-DSA-65+Ed25519 and
+ML-DSA-87+Ed448 signatures.
 This GRUB module is based on libgcrypt.
 
 @node gcry_gost28147_module
@@ -5044,7 +5045,8 @@ This module provides support for Module-Lattice-Based Digital Signature
 Algorithm (ML-DSA, FIPS 204) signature verification, with the ML-DSA-44,
 ML-DSA-65 and ML-DSA-87 parameter sets. It is used by the appendedsig
 module for ML-DSA signatures, and by the pgp module for the
-ML-DSA-65 component of composite ML-DSA-65+Ed25519 signatures.
+ML-DSA component of composite ML-DSA-65+Ed25519 and ML-DSA-87+Ed448
+signatures.
 This GRUB module is based on libgcrypt.
 
 @node gcry_rfc2268_module
@@ -10038,9 +10040,9 @@ signatures with the following public-key algorithms:
 @itemize
 @item RSA, for v4 and v6.
 @item DSA, for v4 only.  DSA is deprecated by RFC 9580.
-@item ML-DSA-65+Ed25519, a composite post-quantum algorithm (RFC 9980),
-for v6 only.  A signature is valid only if both its ML-DSA-65 and its
-Ed25519 component signatures are valid.
+@item ML-DSA-65+Ed25519 and ML-DSA-87+Ed448, composite post-quantum
+algorithms (RFC 9980), for v6 only.  A signature is valid only if both
+its ML-DSA and its EdDSA component signatures are valid.
 @end itemize
 
 Native EdDSA keys (Ed25519 and Ed448, including the EdDSA keys created
@@ -10049,7 +10051,7 @@ supported.  Keys and subkeys with unsupported algorithms are skipped
 when a public key file is read.
 
 Signatures may use the SHA-224, SHA-256, SHA-384, SHA-512, SHA3-256 and
-SHA3-512 hash algorithms.  ML-DSA-65+Ed25519 signatures must use a hash
+SHA3-512 hash algorithms.  Composite ML-DSA signatures must use a hash
 of at least 256 bits, so SHA-224 is rejected for them.  SHA-1 and
 RIPEMD-160 are accepted for v4 signatures only, and are deprecated.  MD5
 signatures are rejected.
@@ -10090,6 +10092,8 @@ An individual file can then be signed as follows:
 sq sign --signer @var{fingerprint} --binary \
   --signature-file /path/to/file.sig /path/to/file
 @end example
+
+For an ML-DSA-87+Ed448 key, use @option{--cipher-suite mldsa87-ed448}.
 
 For successful validation of all of GRUB's subcomponents and the
 loaded OS kernel, they must all be signed.  One way to accomplish this
