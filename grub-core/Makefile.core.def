@@ -2343,6 +2343,7 @@ module = {
   common = tests/signature_test.c;
   common = tests/signatures.h;
   common = tests/pgp_mldsa_signatures.h;
+  common = tests/pgp_mldsa87_signatures.h;
 };
 
 module = {

@@ -27,6 +27,7 @@
 
 #include "signatures.h"
 #include "pgp_mldsa_signatures.h"
+#include "pgp_mldsa87_signatures.h"
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
@@ -95,6 +96,17 @@ CREATE_PROC_SIGFILE (hi_mldsa65_ed25519_claim_rsa_sig,
 		     "hi_mldsa65_ed25519_claim_rsa.sig");
 CREATE_PROC_SIGFILE (hi_pgp_v4_mldsa65_ed25519_sig,
 		     "hi_pgp_v4_mldsa65_ed25519.sig");
+CREATE_PROC_SIGFILE (pgp_mldsa87_ed448_pub, "pgp_mldsa87_ed448.pub");
+CREATE_PROC_SIGFILE (pgp_v4_mldsa87_ed448_pub, "pgp_v4_mldsa87_ed448.pub");
+CREATE_PROC_SIGFILE (pgp_mldsa87_ed448_rfc9980_pub,
+		     "pgp_mldsa87_ed448_rfc9980.pub");
+CREATE_PROC_SIGFILE (hi_mldsa87_ed448_sig, "hi_mldsa87_ed448.sig");
+CREATE_PROC_SIGFILE (hi_mldsa87_ed448_bad_eddsa_sig,
+		     "hi_mldsa87_ed448_bad_eddsa.sig");
+CREATE_PROC_SIGFILE (hi_mldsa87_ed448_bad_mldsa_sig,
+		     "hi_mldsa87_ed448_bad_mldsa.sig");
+CREATE_PROC_SIGFILE (hi_mldsa87_ed448_native_eddsa_sig,
+		     "hi_mldsa87_ed448_native_eddsa.sig");
 
 /*
  * Identifiers of the keys in signatures.h, as printed by
@@ -122,6 +134,16 @@ CREATE_PROC_SIGFILE (hi_pgp_v4_mldsa65_ed25519_sig,
  * pgp_mldsa65_ed25519_pub, as printed by gen_pgp_mldsa_testdata.py.
  */
 #define PGP_MLDSA65_ED25519_SHORT_KEYID	"9698b61d"
+
+/*
+ * Short key ID of the ML-DSA-87+Ed448 signing subkey in pgp_mldsa87_ed448_pub,
+ * as printed by gen_pgp_mldsa_testdata.py, and the primary key fingerprint of
+ * RFC 9980, Appendix A.4.1, as the RFC gives it.
+ */
+#define PGP_MLDSA87_ED448_SHORT_KEYID	"a35271c9"
+#define PGP_RFC9980_A4_FPR \
+  "0d7a8be1410cd68eed4845ab487b4b4c" \
+  "faecd8ebad1a1166a84230499200ee20"
 
 static struct grub_procfs_entry *pgp_v6_entries[] =
   {
@@ -162,6 +184,17 @@ static struct grub_procfs_entry *pgp_mldsa_entries[] =
     &hi_mldsa65_ed25519_sha224_sig_entry,
     &hi_mldsa65_ed25519_claim_rsa_sig_entry,
     &hi_pgp_v4_mldsa65_ed25519_sig_entry,
+  };
+
+static struct grub_procfs_entry *pgp_mldsa87_entries[] =
+  {
+    &pgp_mldsa87_ed448_pub_entry,
+    &pgp_v4_mldsa87_ed448_pub_entry,
+    &pgp_mldsa87_ed448_rfc9980_pub_entry,
+    &hi_mldsa87_ed448_sig_entry,
+    &hi_mldsa87_ed448_bad_eddsa_sig_entry,
+    &hi_mldsa87_ed448_bad_mldsa_sig_entry,
+    &hi_mldsa87_ed448_native_eddsa_sig_entry,
   };
 
 static char *
@@ -504,6 +537,71 @@ pgp_mldsa_test (void)
     grub_procfs_unregister (pgp_mldsa_entries[i]);
 }
 
+/*
+ * Composite ML-DSA-87+Ed448 keys and signatures (RFC 9980).  The checks that
+ * do not depend on the algorithm are tested by pgp_mldsa_test.
+ */
+static void
+pgp_mldsa87_test (void)
+{
+  char *trust_args[] = { (char *) "--skip-sig",
+			 (char *) "(proc)/pgp_mldsa87_ed448.pub", NULL };
+  char *trust_v4_args[] = { (char *) "--skip-sig",
+			    (char *) "(proc)/pgp_v4_mldsa87_ed448.pub", NULL };
+  char *trust_rfc_args[] = { (char *) "--skip-sig",
+			     (char *) "(proc)/pgp_mldsa87_ed448_rfc9980.pub",
+			     NULL };
+  char *distrust_args[] = { (char *) PGP_MLDSA87_ED448_SHORT_KEYID, NULL };
+  char *distrust_rfc_args[] = { (char *) PGP_RFC9980_A4_FPR, NULL };
+  grub_size_t i;
+
+  for (i = 0; i < ARRAY_SIZE (pgp_mldsa87_entries); i++)
+    grub_procfs_register (pgp_mldsa87_entries[i]->name,
+			  pgp_mldsa87_entries[i]);
+
+  /* A signature made by sq.  */
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa87_ed448.sig",
+	     "(proc)/pgp_mldsa87_ed448.pub", GRUB_ERR_NONE);
+  do_verify ("(proc)/hj", "(proc)/hi_mldsa87_ed448.sig",
+	     "(proc)/pgp_mldsa87_ed448.pub", GRUB_ERR_BAD_SIGNATURE);
+
+  /* Both component signatures must be valid (RFC 9980, section 5.2.3).  */
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa87_ed448_bad_eddsa.sig",
+	     "(proc)/pgp_mldsa87_ed448.pub", GRUB_ERR_BAD_SIGNATURE);
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa87_ed448_bad_mldsa.sig",
+	     "(proc)/pgp_mldsa87_ed448.pub", GRUB_ERR_BAD_SIGNATURE);
+
+  /* A native Ed448 signature made with the composite key's Ed448 secret.  */
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa87_ed448_native_eddsa.sig",
+	     "(proc)/pgp_mldsa87_ed448.pub", GRUB_ERR_BAD_SIGNATURE);
+
+  /* Composite keys are v6 only (RFC 9980, section 5.3).  */
+  do_cmd ("trust", 2, trust_v4_args, GRUB_ERR_BAD_FILE_TYPE,
+	  "no supported keys");
+
+  /* Trusted key store, as used by check_signatures=enforce.  */
+  do_cmd ("trust", 2, trust_args, GRUB_ERR_NONE, NULL);
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa87_ed448.sig", NULL,
+	     GRUB_ERR_NONE);
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa87_ed448_native_eddsa.sig", NULL,
+	     GRUB_ERR_BAD_SIGNATURE);
+  do_cmd ("distrust", 1, distrust_args, GRUB_ERR_NONE, NULL);
+  do_verify ("(proc)/hi", "(proc)/hi_mldsa87_ed448.sig", NULL,
+	     GRUB_ERR_BAD_SIGNATURE);
+
+  /*
+   * The sample key of RFC 9980, Appendix A.4: distrust finds it by the
+   * fingerprint the RFC gives, so GRUB computes the same fingerprint.
+   */
+  do_cmd ("trust", 2, trust_rfc_args, GRUB_ERR_NONE, NULL);
+  do_cmd ("distrust", 1, distrust_rfc_args, GRUB_ERR_NONE, NULL);
+  do_cmd ("distrust", 1, distrust_rfc_args, GRUB_ERR_BAD_SIGNATURE,
+	  "not found");
+
+  for (i = 0; i < ARRAY_SIZE (pgp_mldsa87_entries); i++)
+    grub_procfs_unregister (pgp_mldsa87_entries[i]);
+}
+
 static void
 signature_test (void)
 {
@@ -548,6 +646,7 @@ signature_test (void)
 
   pgp_v6_test ();
   pgp_mldsa_test ();
+  pgp_mldsa87_test ();
 
   grub_procfs_unregister (&hi);
   grub_procfs_unregister (&hj);
