@@ -17,21 +17,10 @@
  *  along with GRUB.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include <grub/kernel.h>
 #include <grub/normal.h>
-#include <grub/dl.h>
-#include <grub/misc.h>
 #include <grub/file.h>
 #include <grub/mm.h>
-#include <grub/term.h>
-#include <grub/env.h>
-#include <grub/parser.h>
-#include <grub/reader.h>
-#include <grub/menu_viewer.h>
-#include <grub/auth.h>
 #include <grub/i18n.h>
-#include <grub/charset.h>
-#include <grub/script_sh.h>
 #include <grub/safemath.h>
 
 /* Read a line from the file FILE.  */
@@ -75,8 +64,19 @@ grub_file_getline (grub_file_t file)
       cmdline[pos++] = c;
     }
 
-  if (n < 0 || (n == 0 && pos == 0))
+  if (n < 0)
     goto fail;
+
+  if (n == 0)
+    {
+      if (file->size != GRUB_FILE_SIZE_UNKNOWN && file->offset < file->size)
+	{
+	  grub_error (GRUB_ERR_READ_ERROR, N_("premature end of file"));
+	  goto fail;
+	}
+      if (pos == 0)
+	goto fail;
+    }
 
   cmdline[pos] = '\0';
   return cmdline;
