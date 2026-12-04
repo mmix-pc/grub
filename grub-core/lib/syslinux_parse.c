@@ -736,11 +736,9 @@ syslinux_parse_real (struct syslinux_menu *menu)
 	      && (sizeof ("help") - 1 == ptr4 - ptr3
 		  && grub_strncasecmp ("help", ptr3, ptr4 - ptr3) == 0))
 	    {
-	      if (helptext (ptr5, file, menu))
-		{
-		  grub_free (buf);
-		  return 1;
-		}
+	      err = helptext (ptr5, file, menu);
+	      if (err)
+		goto fail;
 	      continue;
 	    }
 
@@ -758,6 +756,7 @@ syslinux_parse_real (struct syslinux_menu *menu)
 	    goto fail;
 	}
     }
+  err = grub_errno;
  fail:
   grub_file_close (file);
   grub_free (buf);
@@ -1453,7 +1452,10 @@ config_file (struct output_buffer *outbuf,
   menu.parent = parent;
   err = syslinux_parse_real (&menu);
   if (err)
-    return err;
+    {
+      free_menu (&menu);
+      return err;
+    }
 
   for (say = menu.say; say && say->next; say = say->next);
   for (; say && say->prev; say = say->prev)
