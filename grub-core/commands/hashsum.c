@@ -196,6 +196,9 @@ check_list (const gcry_md_spec_t *hash, const char *hashfilename,
 	}
       grub_printf_ (N_("%s: OK\n"), p);
     }
+  err = grub_file_close (hashlist);
+  if (err)
+    return err;
   if (mismatch || unread)
     return grub_error (GRUB_ERR_TEST_FAILURE,
 		       "%d files couldn't be read and hash "
