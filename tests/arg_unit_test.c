@@ -34,13 +34,19 @@ arg_test (void)
   struct grub_command command = { .name = "arg_test" };
   struct grub_extcmd extcmd = { .cmd = &command, .options = options };
   struct grub_arg_list state[3] = {0};
+  char value_option[] = "--value";
+  char optional_option[] = "--optional";
+  char flag_option[] = "--flag";
+  char unknown_option[] = "--unknown";
+  char value[] = "text";
+  char attached_option[] = "--value=text";
   /* These counted argument vectors deliberately have no NULL sentinel.  */
-  char *missing[] = { "--value" };
-  char *optional[] = { "--optional" };
-  char *flag[] = { "--flag" };
-  char *unknown[] = { "--unknown" };
-  char *separate[] = { "--value", "text" };
-  char *attached[] = { "--value=text" };
+  char *missing[] = { value_option };
+  char *optional[] = { optional_option };
+  char *flag[] = { flag_option };
+  char *unknown[] = { unknown_option };
+  char *separate[] = { value_option, value };
+  char *attached[] = { attached_option };
   char **args = NULL;
   int argc = 0;
   int ret;
