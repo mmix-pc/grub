@@ -314,10 +314,10 @@ POS_MULTILINE   {WORD}?\\\n
   \\c\\\\       |
   \\c[^\n\\\']   {
                   int c = grub_toupper (yytext[2]);
-                  int byte = (c == '?' ? 0x7f :
-                              (c >= '@' && c <= '_' ? c - '@' : 0));
+                  int value = (c == '?' ? 0x7f :
+                               (c >= '@' && c <= '_' ? c - '@' : 0));
 
-                  if (!append_byte (yyextra, byte))
+                  if (!append_byte (yyextra, value))
                     return GRUB_PARSER_TOKEN_BAD;
                 }
   \\            |
@@ -417,11 +417,11 @@ append_string (struct grub_parser_param *parser, const char *str,
 }
 
 static bool
-append_byte (struct grub_parser_param *parser, unsigned long byte)
+append_byte (struct grub_parser_param *parser, unsigned long value)
 {
-  unsigned char c = byte;
+  unsigned char c = value;
 
-  if (byte == 0 || byte > 0xff)
+  if (value == 0 || value > 0xff)
     {
       grub_script_yyerror (parser, N_("invalid byte escape"));
       return false;
