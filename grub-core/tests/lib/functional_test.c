@@ -33,18 +33,23 @@ grub_functional_test (grub_extcmd_context_t ctxt __attribute__ ((unused)),
   int ok = 1;
   int i;
 
+  for (i = 0; i < argc; i++)
+    if (!grub_named_list_find (GRUB_AS_NAMED_LIST (grub_test_list), args[i]))
+      return grub_error (GRUB_ERR_BAD_ARGUMENT, "unknown functional test `%s'",
+			 args[i]);
+
   FOR_LIST_ELEMENTS (test, grub_test_list)
     {
       if (argc != 0)
 	{
 	  for (i = 0; i < argc; i++)
-	    if (grub_strcmp(args[i], test->name) == 0)
+	    if (grub_strcmp (args[i], test->name) == 0)
 	      break;
 	  if (i == argc)
 	    continue;
 	}
       grub_errno = 0;
-      ok = ok && !grub_test_run (test);
+      ok = !grub_test_run (test) && ok;
       grub_errno = 0;
     }
   if (ok)

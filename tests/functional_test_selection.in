@@ -1,0 +1,20 @@
+#! @BUILD_SHEBANG@
+set -e
+
+out=$("@builddir@/grub-shell" --modules="functional_test exfctest" <<'GRUB'
+functional_test exfctest
+if functional_test unknown_functional_test; then
+  echo UNKNOWN_TEST_ACCEPTED
+fi
+if functional_test exfctest unknown_functional_test; then
+  echo UNKNOWN_TEST_ACCEPTED
+fi
+GRUB
+)
+
+if echo "$out" | grep -q UNKNOWN_TEST_ACCEPTED ||
+   [ "$(echo "$out" | grep -cx 'ALL TESTS PASSED')" != 1 ] ||
+   [ "$(echo "$out" | grep -cx 'exfctest: PASS')" != 1 ]; then
+  echo "Functional test selection failure: $out"
+  exit 1
+fi

@@ -120,6 +120,7 @@
           - fddboot_test
           - file_filter_test
           - fortify_abort_test
+          - functional_test_selection
           - grub_cmd_bootnext
           - grub_cmd_bootnext_reboot
           - grub_cmd_cryptomount
