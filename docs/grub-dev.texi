@@ -483,10 +483,19 @@ These dependencies are currently documented in the
 @uref{https://gitlab.freedesktop.org/gnu-grub/grub/-/raw/master/INSTALL, INSTALL}
 file in the source repository. Once installed, the test suite can be started
 by running the @command{make check} command from the GRUB build directory.
+Use @command{make check-native} to run only tests on the build system or
+@command{make check-nonnative} to run only tests on the target system.
 To properly run all the tests, the test suite must be run as the privileged
 user, for instance to run the filesystem tests, which require mounting
 filesystem images. Of course, virtualization or containers may be used, but
 this requires extra configuration outside the scope of this document.
+
+The separate @command{make bootcheck} target runs boot checks selected for the
+configured platform.  Individual checks can be run by naming the corresponding
+@code{bootcheck-*} target in @file{Makefile.am}.  Some checks require external
+operating system payloads, supplied through @code{GRUB_PAYLOADS_DIR}; others use
+payloads built from the test sources.  The boot checks are not part of
+@command{make check}.
 
 @node Writing new tests
 @section Writing new tests
