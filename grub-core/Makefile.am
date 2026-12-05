@@ -76,6 +76,8 @@ RUST_CFG = --cfg 'grub_cpu="$(target_cpu)"' --cfg 'grub_platform="$(platform)"'
 # accepts together with -Qunused-arguments from TARGET_CFLAGS.
 RUST_LINK_R = $(TARGET_CC) $(TARGET_CFLAGS) $(CFLAGS_MODULE) $(TARGET_LDFLAGS) $(LDFLAGS_MODULE)
 RUST_OBJCOPY = $(TARGET_OBJCOPY)
+RUST_OBJCOPY_FLAGS = $(RUST_TARGET_OBJCOPY_FLAGS)
+RUST_CHECK = $(RUST_TARGET_CHECK)
 # grub-emu has all modules built in and calls grub_<module>_init (), see
 # genemuinit.sh.
 if COND_emu

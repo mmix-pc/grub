@@ -17,6 +17,7 @@ EXTRA_DIST += docs/grub.cfg
 EXTRA_DIST += docs/osdetect.cfg
 
 EXTRA_DIST += conf/Makefile.rust
+EXTRA_DIST += conf/rust-check-fp.sh
 EXTRA_DIST += conf/gen-rust-project.py
 EXTRA_DIST += conf/i386-cygwin-img.lds
 EXTRA_DIST += conf/i386-pc-kernel.lds

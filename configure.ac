@@ -575,6 +575,7 @@ if test "x$target_alias" != x && test "x$host_alias" != "x$target_alias"; then
   AC_CHECK_TOOL(TARGET_STRIP, strip)
   AC_CHECK_TOOL(TARGET_NM, nm)
   AC_CHECK_TOOL(TARGET_RANLIB, ranlib)
+  AC_CHECK_TOOL(TARGET_OBJDUMP, objdump)
 
   ac_tool_prefix="$tmp_ac_tool_prefix"
 else
@@ -585,6 +586,7 @@ else
   AC_CHECK_TOOL(TARGET_STRIP, strip)
   AC_CHECK_TOOL(TARGET_NM, nm)
   AC_CHECK_TOOL(TARGET_RANLIB, ranlib)
+  AC_CHECK_TOOL(TARGET_OBJDUMP, objdump)
 fi
 
 AC_SUBST(HOST_CC)
@@ -2724,6 +2726,10 @@ AC_ARG_WITH([rust-src],
 rust_excuse=
 RUST_TARGET=
 RUST_TARGET_FLAGS=
+# Extra objcopy options for the object of a Rust module, and a command checking
+# it, see gentpl.py.
+RUST_TARGET_OBJCOPY_FLAGS=
+RUST_TARGET_CHECK=:
 RUST_HOST_TARGET=
 RUST_WERROR=
 if test x"$enable_rust" = xno ; then
@@ -2832,6 +2838,40 @@ if test x"$rust_target_excuse" = x ; then
       # rv32imac with the ilp32 (soft-float) ABI, like the C code.
       RUST_TARGET=riscv32imac-unknown-none-elf
       RUST_TARGET_FLAGS="-C relocation-model=static" ;;
+    arm-*)
+      # Soft-float and strict alignment, like the C code (-msoft-float
+      # -mno-unaligned-access), for the architecture the C code is built
+      # for.  ARMv7 and later use Thumb-2: the module loader only supports
+      # movw/movt in Thumb code, which is why the C code is built with
+      # -mno-movt.  Older cores use ARM code for ARMv5TE, which has no
+      # movw/movt.  Calls between ARM and Thumb code go through trampolines
+      # of the loader.  LLVM always emits .ARM.exidx unwind index entries,
+      # whose relocations the module loader does not support; they are
+      # removed, since there is no unwinding.
+      AC_MSG_CHECKING([for the ARM architecture of the C code])
+      rust_arm_arch=`echo __ARM_ARCH | $TARGET_CC $TARGET_CPPFLAGS $TARGET_CFLAGS -E -P -x c - 2>/dev/null | tr -d ' '`
+      AC_MSG_RESULT([$rust_arm_arch])
+      case "$rust_arm_arch" in
+        [[7-9]]|[[1-9]][[0-9]])
+          RUST_TARGET=thumbv7a-none-eabi ;;
+        5|6)
+          RUST_TARGET=armv5te-none-eabi ;;
+        *)
+          rust_target_excuse="no Rust target for ARMv$rust_arm_arch" ;;
+      esac
+      RUST_TARGET_FLAGS="-C relocation-model=static"
+      RUST_TARGET_OBJCOPY_FLAGS="'--remove-section=.ARM.exidx*'" ;;
+    powerpc-ieee1275)
+      # rustc has no soft-float ABI for 32-bit PowerPC, so the hard-float
+      # target is used.  No floating point values are passed between C and
+      # Rust, but the firmware may leave the FPU disabled, so the build checks
+      # that the Rust code contains no floating point instructions.
+      RUST_TARGET=powerpc-unknown-linux-gnu
+      RUST_TARGET_FLAGS="-C relocation-model=static"
+      if test x"$TARGET_OBJDUMP" = x ; then
+        rust_target_excuse="objdump for the target not found"
+      fi
+      RUST_TARGET_CHECK='$(SHELL) $(top_srcdir)/conf/rust-check-fp.sh $(TARGET_OBJDUMP) powerpc' ;;
     loongarch64-efi)
       # Soft-float, without relaxation.  The small ("normal") code model calls
       # with B26 relocations like the C code; the default medium model of the
@@ -2905,6 +2945,8 @@ RUST_LIB_SRC="$rust_lib_src"
 AC_SUBST([RUST_LIB_SRC])
 AC_SUBST([RUST_TARGET])
 AC_SUBST([RUST_TARGET_FLAGS])
+AC_SUBST([RUST_TARGET_OBJCOPY_FLAGS])
+AC_SUBST([RUST_TARGET_CHECK])
 AC_SUBST([RUST_HOST_TARGET])
 AC_SUBST([RUST_WERROR])
 

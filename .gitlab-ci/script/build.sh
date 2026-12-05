@@ -17,8 +17,9 @@ j="${PLATFORM}"
 # Rust modules on the platforms supporting them, see grub-core/rust/README.
 # --enable-rust makes configure fail instead of silently disabling Rust.
 case "$i-$j" in
-  aarch64-linux-gnu-efi|i386-*|loongarch64-linux-efi|riscv32-linux-efi|\
-  riscv64-linux-gnu-efi|x86_64-efi|x86_64-emu|x86_64-xen)
+  aarch64-linux-gnu-efi|arm-linux-gnueabihf-*|i386-*|loongarch64-linux-efi|\
+  powerpc64-linux-gnu-ieee1275|powerpc64le-linux-gnu-ieee1275|\
+  riscv32-linux-efi|riscv64-linux-gnu-efi|x86_64-efi|x86_64-emu|x86_64-xen)
     rust_opts=(--enable-rust) ;;
   *)
     rust_opts=() ;;

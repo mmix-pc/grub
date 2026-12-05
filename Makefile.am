@@ -33,6 +33,8 @@ RUST_CFG = --cfg grub_util
 # -r and not -Wl,-r, so that compilers defaulting to PIE do not pass -pie.
 RUST_LINK_R = $(CC) $(LDFLAGS) -nostdlib -r
 RUST_OBJCOPY = $(OBJCOPY)
+RUST_OBJCOPY_FLAGS =
+RUST_CHECK = :
 # The host tools call grub_<module>_init (), see geninit.sh.
 RUST_LINK_BUILTIN = -Wl,-u,grub_rust_module_init_builtin -Wl,-u,grub_rust_module_fini_builtin
 include $(top_srcdir)/conf/Makefile.rust
