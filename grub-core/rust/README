@@ -127,7 +127,15 @@ Rules for Rust code in GRUB:
 
 * Errors are reported with grub::Error, which is equivalent to grub_error():
   Error::new() sets grub_errno and the error message, and the error code is
-  returned to the C caller.  Errors are propagated with `?`.
+  returned to the C caller.  grub::error!(code, "format", ...) formats the
+  message.  Errors are propagated with `?`.
+
+* Debug output uses grub::dprintln!("condition", "format", ...), the
+  equivalent of grub_dprintf(): the message is printed if the condition is
+  enabled in the "debug" environment variable.
+
+  Both format into fixed buffers without allocating; long messages are
+  truncated.
 
 * Do not panic.  There is no unwinding (-C panic=abort); a panic calls
   grub_fatal().  Use get() instead of indexing, checked_*() arithmetic and `?`

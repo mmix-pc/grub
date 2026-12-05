@@ -27,6 +27,7 @@
 #include <string.h>
 
 #include <grub/command.h>
+#include <grub/env.h>
 #include <grub/err.h>
 #include <grub/misc.h>
 #include <grub/test.h>
@@ -120,10 +121,23 @@ rust_test (void)
   grub_test_assert (err == GRUB_ERR_BAD_ARGUMENT, "unexpected error %d", err);
   grub_test_assert (grub_errno == GRUB_ERR_BAD_ARGUMENT,
 		    "grub_errno is %d", grub_errno);
-  grub_test_assert (strstr (grub_errmsg, "name too long") != NULL,
-		    "unexpected error message `%s'", grub_errmsg);
+  grub_test_assert (strstr (grub_errmsg, "name too long: 34 bytes, at most 32")
+		    != NULL, "unexpected error message `%s'", grub_errmsg);
   grub_test_assert (output[0] == '\0', "unexpected output `%s'", output);
   grub_errno = GRUB_ERR_NONE;
+
+  /* Debug output (grub::dprintln!) only appears if enabled.  */
+  err = run (2, names);
+  grub_test_assert (err == GRUB_ERR_NONE, "unexpected error %d", err);
+  grub_test_assert (strstr (output, "rust_hello: ") == NULL,
+		    "unexpected debug output `%s'", output);
+  grub_env_set ("debug", "rust_hello");
+  err = run (2, names);
+  grub_env_unset ("debug");
+  grub_test_assert (err == GRUB_ERR_NONE, "unexpected error %d", err);
+  grub_test_assert (strstr (output, ":rust_hello: 2 names\n"
+				    "Hello, Alice and Bob!\n") != NULL,
+		    "unexpected output `%s'", output);
 
   /* Unloading unregisters the command, loading registers it again.  */
   grub_hello_rust_fini ();

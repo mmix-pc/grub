@@ -7,9 +7,9 @@
 //!
 //! `rust_hello [NAME...]` greets the given names, e.g. "Hello, Alice, Bob and
 //! Carol!".  It demonstrates command registration, argument handling, fallible
-//! heap allocation and error reporting.  The module is written entirely in
-//! Rust: [`grub::module!`] declares the license and the entry points, and
-//! [`grub::command!`] adds the command to command.lst.
+//! heap allocation, error reporting and debug output.  The module is written
+//! entirely in Rust: [`grub::module!`] declares the license and the entry
+//! points, and [`grub::command!`] adds the command to command.lst.
 
 #![no_std]
 
@@ -19,7 +19,7 @@ use alloc::vec::Vec;
 
 use grub::command::{Args, Command, CommandSpec};
 use grub::dl::Dl;
-use grub::{Error, ErrorCode, Result, mm, println, text};
+use grub::{ErrorCode, Result, dprintln, error, mm, println, text};
 
 /// Longest name accepted, to show error reporting.
 const MAX_NAME_LEN: usize = 32;
@@ -48,10 +48,16 @@ fn hello(args: &Args<'_>) -> Result<()> {
     // Build "Alice, Bob and Carol" on the heap.
     let mut names: Vec<u8> = Vec::new();
     let count = args.len();
+    dprintln!("rust_hello", "{} names", count);
     for (i, name) in args.iter().enumerate() {
         let name = name.to_bytes();
         if name.len() > MAX_NAME_LEN {
-            return Err(Error::new(ErrorCode::BAD_ARGUMENT, "name too long"));
+            return Err(error!(
+                ErrorCode::BAD_ARGUMENT,
+                "name too long: {} bytes, at most {}",
+                name.len(),
+                MAX_NAME_LEN
+            ));
         }
         if i > 0 {
             let separator: &[u8] = if i + 1 == count { b" and " } else { b", " };

@@ -12,6 +12,7 @@
 //! set up exactly as if the error had been raised in C.
 
 use alloc::collections::TryReserveError;
+use core::fmt;
 use core::panic::Location;
 
 use crate::cstr::CBuf;
@@ -71,16 +72,34 @@ impl Error {
     /// Raises an error, like `grub_error (code, "%s", msg)` in C.
     ///
     /// Messages longer than the space available are truncated, between
-    /// characters.
+    /// characters.  For a formatted message, use [`error!`](crate::error).
     #[track_caller]
     #[cold]
     pub fn new(code: ErrorCode, msg: &str) -> Self {
-        let location = Location::caller();
+        let mut text = CBuf::new();
+        text.push_str(msg);
+        Self::raise(code, text, Location::caller())
+    }
+
+    /// Raises an error with a formatted message.  Used by
+    /// [`error!`](crate::error).
+    ///
+    /// The message is formatted into a fixed buffer, without allocating;
+    /// messages longer than the space available are truncated, between
+    /// characters.
+    #[track_caller]
+    #[cold]
+    pub fn from_args(code: ErrorCode, args: fmt::Arguments<'_>) -> Self {
+        let mut text = CBuf::new();
+        // CBuf never fails, it truncates.
+        let _ = fmt::write(&mut text, args);
+        Self::raise(code, text, Location::caller())
+    }
+
+    fn raise(code: ErrorCode, mut text: CBuf<GRUB_MAX_ERRMSG>, location: &Location<'_>) -> Self {
         let mut file = CBuf::<64>::new();
         file.push_str(location.file());
         let line = location.line();
-        let mut text = CBuf::<GRUB_MAX_ERRMSG>::new();
-        text.push_str(msg);
         // grub_error() writes "FILE:FUNCTION:LINE:" into grub_errmsg first and
         // then truncates the message byte by byte to the space left.  Leave
         // the message short enough not to be cut in the middle of a
@@ -150,4 +169,19 @@ pub fn to_grub_err(result: Result<()>) -> grub_err_t {
         Ok(()) => GRUB_ERR_NONE,
         Err(e) => e.code.0,
     }
+}
+
+/// Raises an error with a formatted message, like `grub_error (code, fmt,
+/// ...)` in C:
+///
+/// ```ignore
+/// return Err(grub::error!(ErrorCode::BAD_FS, "invalid block size {}", size));
+/// ```
+///
+/// The message is formatted without allocating, see [`Error::from_args`].
+#[macro_export]
+macro_rules! error {
+    ($code:expr, $($arg:tt)*) => {
+        $crate::Error::from_args($code, ::core::format_args!($($arg)*))
+    };
 }

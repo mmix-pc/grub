@@ -377,18 +377,26 @@ written directly.
 @subsection Errors
 
 Functions which can fail return @code{grub::Result}.  Errors are created with
-@code{grub::Error::new}, which is equivalent to @code{grub_error}: it sets
-@code{grub_errno} and the error message, and the error code is returned to
-the C caller.  Errors are propagated with @samp{?}.
+@code{grub::Error::new}, or @code{grub::error!} for a formatted message,
+which are equivalent to @code{grub_error}: they set @code{grub_errno} and the
+error message, and the error code is returned to the C caller.  Errors are
+propagated with @samp{?}.
 
 @example
 if name.len() > MAX_NAME_LEN @{
-    return Err(Error::new(ErrorCode::BAD_ARGUMENT, "name too long"));
+    return Err(error!(ErrorCode::BAD_ARGUMENT,
+                      "name too long: @{@} bytes", name.len()));
 @}
 @end example
 
 As in the C code, error messages start with a lower case letter and do not
 end with a full stop.
+
+Debug messages are printed with @code{grub::dprintln!}, the equivalent of
+@code{grub_dprintf}: @code{dprintln!("xfs", "inode @{@}", ino)} prints the
+message if @samp{xfs} is enabled in the @env{debug} environment variable.
+Messages are formatted into fixed buffers, without allocating, and long
+messages are truncated.
 
 @node Rust Panics
 @subsection Panics

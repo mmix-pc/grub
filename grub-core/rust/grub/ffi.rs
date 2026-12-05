@@ -73,6 +73,7 @@ grub_extern! {
 
     // include/grub/misc.h
     pub fn grub_strlen(s: *const c_char) -> grub_size_t;
+    pub fn grub_debug_enabled(condition: *const c_char) -> c_int;
 }
 
 // Variadic functions and variables.  The ABI only matters for functions, and
@@ -92,6 +93,14 @@ unsafe extern "C" {
 
     // include/grub/misc.h
     pub static mut grub_xputs: Option<grub_xputs_t>;
+    pub fn grub_real_dprintf(
+        file: *const c_char,
+        function: *const c_char,
+        line: c_int,
+        condition: *const c_char,
+        fmt: *const c_char,
+        ...
+    );
 }
 
 /// Values of `grub_err_t` (include/grub/err.h).

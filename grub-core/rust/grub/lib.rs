@@ -9,7 +9,9 @@
 //!
 //! * [`ffi`]: raw declarations of the C interfaces used by Rust code, with the
 //!   calling convention of the C code of the target (see [`grub_extern!`]),
-//! * safe wrappers: [`command`], [`console`], [`err`], [`mm`],
+//! * safe wrappers: [`command`], [`console`] (including [`dprintln!`] for
+//!   debug output), [`err`] (including [`error!`] for formatted error
+//!   messages), [`mm`],
 //! * helpers: [`cstr`] for C strings, [`text`] for displaying text which may
 //!   not be valid UTF-8,
 //! * the glue a module needs: the [`module!`] and [`command!`] macros, a global

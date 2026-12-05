@@ -9,7 +9,7 @@
 //! formatting (`core::fmt`) instead of the variadic `grub_printf()`, so
 //! format strings are type checked at compile time.
 
-use core::ffi::CStr;
+use core::ffi::{CStr, c_int};
 use core::fmt;
 
 use crate::cstr::CBuf;
@@ -90,4 +90,56 @@ macro_rules! println {
     ($($arg:tt)*) => {
         $crate::console::_print(::core::format_args!("{}\n", ::core::format_args!($($arg)*)))
     };
+}
+
+#[doc(hidden)]
+pub fn _dprint(condition: &CStr, file: &CStr, module: &CStr, line: u32, args: fmt::Arguments<'_>) {
+    // SAFETY: condition is NUL terminated.
+    if unsafe { ffi::grub_debug_enabled(condition.as_ptr()) } == 0 {
+        return;
+    }
+    let mut text = CBuf::<256>::new();
+    // CBuf never fails, it truncates between characters.
+    let _ = fmt::write(&mut text, args);
+    // SAFETY: all strings are NUL terminated and the format consumes exactly
+    // one string argument.
+    unsafe {
+        ffi::grub_real_dprintf(
+            file.as_ptr(),
+            module.as_ptr(),
+            line as c_int,
+            condition.as_ptr(),
+            c"%s".as_ptr(),
+            text.as_ptr(),
+        );
+    }
+}
+
+/// Prints a debug message, with a newline, if `condition` is enabled in the
+/// `debug` environment variable, like `grub_dprintf (condition, fmt, ...)`
+/// in C:
+///
+/// ```ignore
+/// grub::dprintln!("xfs", "reading inode {}", ino);
+/// ```
+///
+/// The message is only formatted if the condition is enabled, into a fixed
+/// buffer: messages longer than 255 bytes are truncated.
+#[macro_export]
+macro_rules! dprintln {
+    ($condition:literal, $($arg:tt)*) => {{
+        const CONDITION: &::core::ffi::CStr =
+            $crate::__private::cstr(::core::concat!($condition, "\0"));
+        const FILE: &::core::ffi::CStr =
+            $crate::__private::cstr(::core::concat!(::core::file!(), "\0"));
+        const MODULE: &::core::ffi::CStr =
+            $crate::__private::cstr(::core::concat!(::core::module_path!(), "\0"));
+        $crate::console::_dprint(
+            CONDITION,
+            FILE,
+            MODULE,
+            ::core::line!(),
+            ::core::format_args!("{}\n", ::core::format_args!($($arg)*)),
+        )
+    }};
 }

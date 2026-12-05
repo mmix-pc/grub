@@ -32,14 +32,19 @@ template="Hello from Rust!
 Hello, Alice!
 Hello, Alice and Bob!
 Hello, Alice, Bob and Carol!
-error: name too long."
+error: name too long: 34 bytes, at most 32.
+rust_hello: 2 names
+Hello, Alice and Bob!"
 
 # rust_hello is not loaded explicitly: this checks command.lst.
 commands="rust_hello
 rust_hello Alice
 rust_hello Alice Bob
 rust_hello Alice Bob Carol
-rust_hello ThisNameIsLongerThanThirtyTwoBytes"
+rust_hello ThisNameIsLongerThanThirtyTwoBytes
+set debug=rust_hello
+rust_hello Alice Bob
+set debug="
 
 # After rmmod the command must be gone: if unregistering did not work, GRUB
 # would jump into the freed module and crash instead.  Loading the module
@@ -61,8 +66,11 @@ output="$(echo "$commands" | @builddir@/grub-shell)"
 
 # Error messages are prefixed with their location in the source code, so they
 # may be wrapped by the console.  Compare without line breaks or locations.
+# Debug messages (grub::dprintln!) are prefixed with their location and
+# condition; they are short enough not to be wrapped.
 normalize () {
-    tr -d '\r\n' | sed -e 's/error: *[^ ]*:[0-9]*:/error: /g'
+    sed -e 's/^.*:rust_hello: /rust_hello: /' | tr -d '\r\n' |
+	sed -e 's/error: *[^ ]*:[0-9]*:/error: /g'
 }
 
 if [ "$(echo "$template" | normalize)" != "$(echo "$output" | normalize)" ]; then
