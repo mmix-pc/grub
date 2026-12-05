@@ -24,7 +24,8 @@
 #![no_std]
 // Only stable language and library features are used, so that the code keeps
 // building with new compiler releases.  RUSTC_BOOTSTRAP=1 is only needed to
-// build the core and alloc crates and for -Zregparm.
+// build the core and alloc crates, for -Zregparm on i386, and on mips and
+// sparc64 for inline assembly and a target specification (see the README).
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(missing_docs)]
 

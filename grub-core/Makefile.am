@@ -78,6 +78,7 @@ RUST_LINK_R = $(TARGET_CC) $(TARGET_CFLAGS) $(CFLAGS_MODULE) $(TARGET_LDFLAGS) $
 RUST_OBJCOPY = $(TARGET_OBJCOPY)
 RUST_OBJCOPY_FLAGS = $(RUST_TARGET_OBJCOPY_FLAGS)
 RUST_CHECK = $(RUST_TARGET_CHECK)
+RUST_CRATE_FLAGS = $(RUST_TARGET_CRATE_FLAGS)
 # grub-emu has all modules built in and calls grub_<module>_init (), see
 # genemuinit.sh.
 if COND_emu
@@ -105,7 +106,10 @@ endif
 EXTRA_DIST += rust/README rust/grub/abi.rs rust/grub/command.rs \
 	rust/grub/console.rs rust/grub/cstr.rs rust/grub/dl.rs rust/grub/err.rs \
 	rust/grub/ffi.rs rust/grub/lib.rs rust/grub/libc.rs rust/grub/mm.rs \
-	rust/grub/panic.rs rust/grub/section.rs rust/grub/text.rs
+	rust/grub/panic.rs rust/grub/section.rs rust/grub/text.rs \
+	rust/targets/mips-unknown-none-grub.json \
+	rust/targets/mipsel-unknown-none-grub.json \
+	rust/targets/sparc64-unknown-none-grub.json
 
 include $(srcdir)/Makefile.core.am
 

@@ -2730,6 +2730,11 @@ RUST_TARGET_FLAGS=
 # it, see gentpl.py.
 RUST_TARGET_OBJCOPY_FLAGS=
 RUST_TARGET_CHECK=:
+# Additional rustc options for module crates, see conf/Makefile.rust.
+RUST_TARGET_CRATE_FLAGS=
+# A target specification in grub-core/rust/targets, if rustc has no suitable
+# built-in target.
+rust_target_spec=
 RUST_HOST_TARGET=
 RUST_WERROR=
 if test x"$enable_rust" = xno ; then
@@ -2872,6 +2877,29 @@ if test x"$rust_target_excuse" = x ; then
         rust_target_excuse="objdump for the target not found"
       fi
       RUST_TARGET_CHECK='$(SHELL) $(top_srcdir)/conf/rust-check-fp.sh $(TARGET_OBJDUMP) powerpc' ;;
+    mips-*|mipsel-*)
+      # arc, qemu_mips and loongson.  o32, soft-float, without abicalls; the
+      # module loader supports both these and the PIC relocations of the C
+      # code.  The built-in Rust targets are MIPS32r2, which the MIPS III
+      # CPUs of ARC and Loongson machines do not implement, so target
+      # specifications for MIPS II are used.  Inline assembly, which
+      # grub::command! uses to emit the lines for command.lst, is still
+      # unstable on MIPS.
+      rust_target_spec=$target_cpu-unknown-none-grub.json
+      RUST_TARGET='$(top_srcdir)/grub-core/rust/targets/'"$rust_target_spec"
+      RUST_TARGET_FLAGS="-Zunstable-options"
+      RUST_TARGET_CRATE_FLAGS="'-Zcrate-attr=feature(asm_experimental_arch)' -A unused-features" ;;
+    sparc64-ieee1275)
+      # rustc has no soft-float SPARC target, so a target specification is
+      # used: soft-float, and the large code model (abs64), whose relocations
+      # the module loader supports, unlike those of the medium model (abs44).
+      # The application registers %g2-%g4 are reserved like in the C code
+      # (-mno-app-regs).  Custom target specifications and inline assembly
+      # (see mips above) are unstable.
+      rust_target_spec=sparc64-unknown-none-grub.json
+      RUST_TARGET='$(top_srcdir)/grub-core/rust/targets/'"$rust_target_spec"
+      RUST_TARGET_FLAGS="-Zunstable-options -C llvm-args=-sparc-reserve-app-registers"
+      RUST_TARGET_CRATE_FLAGS="'-Zcrate-attr=feature(asm_experimental_arch)' -A unused-features" ;;
     loongarch64-efi)
       # Soft-float, without relaxation.  The small ("normal") code model calls
       # with B26 relocations like the C code; the default medium model of the
@@ -2896,12 +2924,23 @@ if test x"$rust_target_excuse" = x ; then
       RUST_TARGET_FLAGS="$RUST_TARGET_FLAGS --cfg grub_abi_rtd" ;;
   esac
 
-  AC_MSG_CHECKING([whether rustc supports $RUST_TARGET])
-  if $RUSTC --print target-list 2>/dev/null | grep -qx "$RUST_TARGET"; then
-    AC_MSG_RESULT([yes])
+  if test x"$rust_target_spec" != x ; then
+    AC_MSG_CHECKING([whether rustc accepts the target specification $rust_target_spec])
+    if RUSTC_BOOTSTRAP=1 $RUSTC -Zunstable-options --print cfg \
+         --target "$srcdir/grub-core/rust/targets/$rust_target_spec" >/dev/null 2>&1; then
+      AC_MSG_RESULT([yes])
+    else
+      AC_MSG_RESULT([no])
+      rust_target_excuse="rustc does not accept $rust_target_spec"
+    fi
   else
-    AC_MSG_RESULT([no])
-    rust_target_excuse="rustc does not support $RUST_TARGET"
+    AC_MSG_CHECKING([whether rustc supports $RUST_TARGET])
+    if $RUSTC --print target-list 2>/dev/null | grep -qx "$RUST_TARGET"; then
+      AC_MSG_RESULT([yes])
+    else
+      AC_MSG_RESULT([no])
+      rust_target_excuse="rustc does not support $RUST_TARGET"
+    fi
   fi
 fi
 
@@ -2947,6 +2986,7 @@ AC_SUBST([RUST_TARGET])
 AC_SUBST([RUST_TARGET_FLAGS])
 AC_SUBST([RUST_TARGET_OBJCOPY_FLAGS])
 AC_SUBST([RUST_TARGET_CHECK])
+AC_SUBST([RUST_TARGET_CRATE_FLAGS])
 AC_SUBST([RUST_HOST_TARGET])
 AC_SUBST([RUST_WERROR])
 
@@ -3228,7 +3268,7 @@ else
 echo "With fortify source: No"
 fi
 if test x"$enable_rust" = xyes ; then
-echo "With Rust modules: Yes ($RUST_TARGET)"
+echo "With Rust modules: Yes (${rust_target_spec:-$RUST_TARGET})"
 else
 echo "With Rust modules: No ($rust_target_excuse)"
 fi

@@ -453,8 +453,11 @@ be used.
 Only stable language and library features are used, and no
 @code{#![feature]} attributes, so that the code keeps building with new
 compiler releases.  The build sets @env{RUSTC_BOOTSTRAP=1} only to compile
-the @samp{core} and @samp{alloc} crates and for @option{-Zregparm}.  The code
-must build with the oldest supported compiler, rustc 1.96.
+the @samp{core} and @samp{alloc} crates, for @option{-Zregparm} on i386, on
+mips and sparc64 for the inline assembly in @code{grub::command!}, which is
+not yet stable there, and for their custom target specifications.
+Module code must not rely on it.  The code must build
+with the oldest supported compiler, rustc 1.96.
 
 @item
 The code is written for edition 2024.
@@ -1795,10 +1798,8 @@ Rust standard library sources (the @samp{rust-src} component).  Cargo is not
 used and nothing is downloaded during the build.  Without
 @option{--enable-rust}, GRUB builds exactly as before.
 
-Rust support is available on x86_64-efi, x86_64-xen, i386-pc (and the other
-i386 platforms), arm64-efi, arm-efi, arm-uboot, arm-coreboot,
-powerpc-ieee1275, riscv64-efi, riscv32-efi, loongarch64-efi and x86_64-emu.
-On emu it needs a native build.
+Rust support is available on all platforms except ia64, for which rustc has
+no target.  emu is only supported on x86_64, with a native build.
 
 A Rust module is a Rust crate which uses the bindings in the @samp{grub}
 crate (@file{grub-core/rust/grub}):

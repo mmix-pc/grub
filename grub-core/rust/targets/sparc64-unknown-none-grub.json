@@ -1,0 +1,21 @@
+{
+  "arch": "sparc64",
+  "cpu": "v9",
+  "data-layout": "E-m:e-i64:64-i128:128-n32:64-S128",
+  "llvm-target": "sparc64-unknown-none",
+  "target-endian": "big",
+  "target-pointer-width": 64,
+  "max-atomic-width": 64,
+  "features": "+soft-float",
+  "code-model": "large",
+  "relocation-model": "static",
+  "panic-strategy": "abort",
+  "disable-redzone": true,
+  "linker-flavor": "gnu-cc",
+  "metadata": {
+    "description": "SPARC64 GRUB modules: soft-float, large code model",
+    "host_tools": false,
+    "std": false,
+    "tier": null
+  }
+}

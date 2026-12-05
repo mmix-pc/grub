@@ -42,7 +42,8 @@ RUST_EXTERNS = --extern core=$(RUST_LIBDIR)/libcore.rlib \
 	--extern compiler_builtins=$(RUST_LIBDIR)/libcompiler_builtins.rlib \
 	--extern alloc=$(RUST_LIBDIR)/liballoc.rlib
 RUSTFLAGS_CRATE = $(RUSTFLAGS_GRUB) $(RUST_EXTERNS) \
-	--extern grub=$(RUST_LIBDIR)/libgrub.rlib -C lto=fat -C codegen-units=1
+	--extern grub=$(RUST_LIBDIR)/libgrub.rlib -C lto=fat -C codegen-units=1 \
+	$(RUST_CRATE_FLAGS)
 RUST_GRUB_CRATE = $(top_srcdir)/grub-core/rust/grub/lib.rs
 
 $(RUST_LIBDIR)/libcore.rlib:
