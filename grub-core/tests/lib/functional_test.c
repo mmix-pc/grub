@@ -104,8 +104,8 @@ static grub_extcmd_t cmd, cmd_all;
 
 GRUB_MOD_INIT (functional_test)
 {
-  cmd = grub_register_extcmd ("functional_test", grub_functional_test, 0, 0,
-			      "Run all loaded functional tests.", 0);
+  cmd = grub_register_extcmd ("functional_test", grub_functional_test, 0, "[TEST ...]",
+			      "Run named loaded tests, or all loaded tests.", 0);
   cmd_all = grub_register_extcmd ("all_functional_test", grub_functional_all_tests, 0, 0,
 				  "Run all functional tests.", 0);
 }
