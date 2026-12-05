@@ -7,7 +7,7 @@ P="${PLATFORM}"
 
 # Rust modules on the platforms supporting them, see grub-core/rust/README.
 case "$T-$P" in
-    x86_64-efi|x86_64-emu)
+    x86_64-efi|x86_64-emu|x86_64-xen)
         rust_opts=(--enable-rust) ;;
     *)
         rust_opts=() ;;

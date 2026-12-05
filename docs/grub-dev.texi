@@ -1795,8 +1795,9 @@ Rust standard library sources (the @samp{rust-src} component).  Cargo is not
 used and nothing is downloaded during the build.  Without
 @option{--enable-rust}, GRUB builds exactly as before.
 
-Rust support is available on x86_64-efi, i386-pc (and the other i386
-platforms), arm64-efi and x86_64-emu.  On emu it needs a native build.
+Rust support is available on x86_64-efi, x86_64-xen, i386-pc (and the other
+i386 platforms), arm64-efi, riscv64-efi, riscv32-efi, loongarch64-efi and
+x86_64-emu.  On emu it needs a native build.
 
 A Rust module is a Rust crate which uses the bindings in the @samp{grub}
 crate (@file{grub-core/rust/grub}):

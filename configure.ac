@@ -2802,7 +2802,7 @@ if test x"$rust_target_excuse" = x ; then
           rust_target_excuse="not supported on $target_cpu-emu with $RUST_HOST_TARGET yet" ;;
       esac ;;
     x86_64-*)
-      # Matches -mcmodel=large -mno-red-zone -mno-mmx -mno-sse.
+      # efi and xen.  Matches -mcmodel=large -mno-red-zone -mno-mmx -mno-sse.
       RUST_TARGET=x86_64-unknown-none
       RUST_TARGET_FLAGS="-C code-model=large -C relocation-model=static" ;;
     i386-*)
@@ -2817,6 +2817,27 @@ if test x"$rust_target_excuse" = x ; then
       # like the C code built with clang (see -fPIC above).
       RUST_TARGET=aarch64-unknown-none-softfloat
       RUST_TARGET_FLAGS="-C relocation-model=pic" ;;
+    riscv64-efi)
+      # rv64imac with the lp64 (soft-float) ABI, like the C code.  The code
+      # model follows the C code: large if the compiler supports it (modules
+      # may then be loaded anywhere in memory), medany otherwise, which is
+      # the default of the Rust target.
+      RUST_TARGET=riscv64imac-unknown-none-elf
+      RUST_TARGET_FLAGS="-C relocation-model=static"
+      case " $TARGET_CFLAGS " in
+        *" -mcmodel=large "*)
+          RUST_TARGET_FLAGS="$RUST_TARGET_FLAGS -C code-model=large" ;;
+      esac ;;
+    riscv32-efi)
+      # rv32imac with the ilp32 (soft-float) ABI, like the C code.
+      RUST_TARGET=riscv32imac-unknown-none-elf
+      RUST_TARGET_FLAGS="-C relocation-model=static" ;;
+    loongarch64-efi)
+      # Soft-float, without relaxation.  The small ("normal") code model calls
+      # with B26 relocations like the C code; the default medium model of the
+      # Rust target uses CALL36, which the module loader does not support.
+      RUST_TARGET=loongarch64-unknown-none-softfloat
+      RUST_TARGET_FLAGS="-C relocation-model=static -C code-model=small" ;;
     *)
       rust_target_excuse="no Rust target for $target_cpu-$platform" ;;
   esac
