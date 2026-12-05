@@ -28,6 +28,8 @@ check_SCRIPTS = $(check_SCRIPTS_native) $(check_SCRIPTS_nonnative)
 check_PROGRAMS = $(check_PROGRAMS_native) $(check_PROGRAMS_nonnative)
 TESTS = $(check_SCRIPTS) $(check_PROGRAMS)
 
+.PHONY: check-native check-nonnative
+
 check-native:
 	$(MAKE) TESTS="$(check_PROGRAMS_native) $(check_SCRIPTS_native)" check
 check-nonnative:
@@ -418,10 +420,14 @@ if COND_powerpc_ieee1275
 BOOTCHECKS = bootcheck-linux-ppc
 endif
 
-.PHONY: bootcheck-linux-i386 bootcheck-linux-x86_64 \
+.PHONY: bootcheck bootcheck-linux-i386 bootcheck-linux-x86_64 \
        bootcheck-kfreebsd-i386 bootcheck-kfreebsd-x86_64 \
        bootcheck-knetbsd-i386 bootcheck-knetbsd-x86_64 \
-	bootcheck-linux-mips FORCE
+       bootcheck-kopenbsd-i386 bootcheck-kopenbsd-x86_64 \
+       bootcheck-linux-mips bootcheck-linux-ppc bootcheck-linux-mipsel \
+       bootcheck-linux-loongson bootcheck-linux16-i386 bootcheck-linux16-x86_64 \
+       bootcheck-multiboot bootcheck-multiboot2 bootcheck-kfreebsd-aout \
+       bootcheck-pc-chainloader bootcheck-ntldr FORCE
 
 # Randomly generated
 SUCCESSFUL_BOOT_STRING=3e49994fd5d82b7c9298d672d774080d
