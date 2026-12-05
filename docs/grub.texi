@@ -6641,11 +6641,11 @@ information on initrds see the GNU/Linux kernel
 @uref{https://docs.kernel.org/filesystems/ramfs-rootfs-initramfs.html,
 documentation}.
 
-A new-style initrd (for kernels newer than 2.6) containing one file
-with leading path components can also be generated at run time. This
-can be done by prefixing an argument with @code{newc:} followed by the
-path of the file in the new initrd, a @code{:}, and then the GRUB file
-path to the file data to be be included.
+GRUB can also generate an initramfs archive in the @samp{newc} CPIO format at
+run time.  Use an argument of the form @samp{newc:@var{path}:@var{file}}, where
+@var{path} is the destination path within the archive and @var{file} is the GRUB
+file name containing the data.  Consecutive @samp{newc:} arguments form a single
+archive; a regular initrd file argument separates generated archives.
 
 For example:
 @example
