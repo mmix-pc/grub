@@ -27,7 +27,7 @@ case "${grub_modinfo_target_cpu}-${grub_modinfo_platform}" in
     mipsel-loongson)
 	exit 77;;
     # PLATFORM: no USB on ARC and qemu-mips platforms
-    mips*-arc | mips*-qemu_mips)
+    mips*-arc | mips*-malta)
 	exit 77;;
     # Not supported yet
     mips*-malta)

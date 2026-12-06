@@ -26,8 +26,8 @@ case "${grub_modinfo_target_cpu}-${grub_modinfo_platform}" in
     # FIXME: qemu gets bonito DMA wrong
     mipsel-loongson)
 	exit 77;;
-    # PLATFORM: no AHCI on ARC and qemu-mips platforms
-    mips*-arc | mips*-qemu_mips)
+    # PLATFORM: no AHCI on ARC and malta platforms
+    mips*-arc | mips*-malta)
 	exit 77;;
     # Not supported yet
     mips*-malta)
