@@ -250,22 +250,52 @@ kopenbsd.init.x86_64: $(srcdir)/grub-core/tests/boot/kbsd.init-x86_64.S $(srcdir
 	$(TARGET_CC) -o $@ $< -m64 -DTARGET_OPENBSD=1 -static -nostdlib -nostdinc -DSUCCESSFUL_BOOT_STRING=\"$(SUCCESSFUL_BOOT_STRING)\"
 
 linux-initramfs.mips: linux.init.mips Makefile
-	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` && cp $< $$TDIR/init && (cd $$TDIR && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) | gzip > $@ && rm -rf $$TDIR
+	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` || exit 1; \
+	  trap 'rm -rf "$$TDIR"' 0; \
+	  cp "$<" "$$TDIR/init" && \
+	  (cd "$$TDIR" && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) > "$$TDIR/archive" && \
+	  gzip < "$$TDIR/archive" > "$@" || \
+	  { rm -f "$@"; exit 1; }
 
 linux-initramfs.ppc: linux.init.ppc Makefile
-	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` && cp $< $$TDIR/init && (cd $$TDIR && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) | gzip > $@ && rm -rf $$TDIR
+	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` || exit 1; \
+	  trap 'rm -rf "$$TDIR"' 0; \
+	  cp "$<" "$$TDIR/init" && \
+	  (cd "$$TDIR" && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) > "$$TDIR/archive" && \
+	  gzip < "$$TDIR/archive" > "$@" || \
+	  { rm -f "$@"; exit 1; }
 
 linux-initramfs.mipsel: linux.init.mipsel Makefile
-	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` && cp $< $$TDIR/init && (cd $$TDIR && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) | gzip > $@ && rm -rf $$TDIR
+	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` || exit 1; \
+	  trap 'rm -rf "$$TDIR"' 0; \
+	  cp "$<" "$$TDIR/init" && \
+	  (cd "$$TDIR" && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) > "$$TDIR/archive" && \
+	  gzip < "$$TDIR/archive" > "$@" || \
+	  { rm -f "$@"; exit 1; }
 
 linux-initramfs.loongson: linux.init.loongson Makefile
-	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` && cp $< $$TDIR/init && (cd $$TDIR && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) | gzip > $@ && rm -rf $$TDIR
+	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` || exit 1; \
+	  trap 'rm -rf "$$TDIR"' 0; \
+	  cp "$<" "$$TDIR/init" && \
+	  (cd "$$TDIR" && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) > "$$TDIR/archive" && \
+	  gzip < "$$TDIR/archive" > "$@" || \
+	  { rm -f "$@"; exit 1; }
 
 linux-initramfs.i386: linux.init.i386 Makefile
-	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` && cp $< $$TDIR/init && (cd $$TDIR && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) | gzip > $@ && rm -rf $$TDIR
+	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` || exit 1; \
+	  trap 'rm -rf "$$TDIR"' 0; \
+	  cp "$<" "$$TDIR/init" && \
+	  (cd "$$TDIR" && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) > "$$TDIR/archive" && \
+	  gzip < "$$TDIR/archive" > "$@" || \
+	  { rm -f "$@"; exit 1; }
 
 linux-initramfs.x86_64: linux.init.x86_64 Makefile
-	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` && cp $< $$TDIR/init && (cd $$TDIR && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) | gzip > $@ && rm -rf $$TDIR
+	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` || exit 1; \
+	  trap 'rm -rf "$$TDIR"' 0; \
+	  cp "$<" "$$TDIR/init" && \
+	  (cd "$$TDIR" && echo ./init | cpio -R 0:0 --quiet --dereference -o -H newc) > "$$TDIR/archive" && \
+	  gzip < "$$TDIR/archive" > "$@" || \
+	  { rm -f "$@"; exit 1; }
 
 kfreebsd-mfsroot.i386.img: kfreebsd.init.i386 Makefile
 	TDIR=`mktemp -d "$${TMPDIR:-/tmp}/tmp.XXXXXXXXXX"` || exit 1; \
