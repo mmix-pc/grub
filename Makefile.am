@@ -303,7 +303,20 @@ knetbsd.image.x86_64: knetbsd.init.x86_64 $(srcdir)/grub-core/tests/boot/kbsd.sp
 knetbsd.miniroot-image.x86_64.img: knetbsd.image.x86_64 $(GRUB_PAYLOADS_DIR)/knetbsd.miniroot.x86_64
 	$(TARGET_OBJCOPY) --add-section=miniroot=$< $(GRUB_PAYLOADS_DIR)/knetbsd.miniroot.x86_64 $@
 
-CLEANFILES += linux.init.i386 kfreebsd.init.i386 linux.init.x86_64 linux-initramfs.i386 linux-initramfs.x86_64
+CLEANFILES += linux.init.i386 linux.init.x86_64 linux.init.mips linux.init.ppc \
+              linux.init.mipsel linux.init.loongson linux-initramfs.i386 \
+              linux-initramfs.x86_64 linux-initramfs.mips linux-initramfs.ppc \
+              linux-initramfs.mipsel linux-initramfs.loongson \
+              multiboot.elf multiboot2.elf kfreebsd.elf kfreebsd.aout \
+              pc-chainloader.elf pc-chainloader.bin ntldr.elf ntldr.bin \
+              kfreebsd.init.i386 kfreebsd.init.x86_64 knetbsd.init.i386 \
+              knetbsd.init.x86_64 kopenbsd.init.i386 kopenbsd.init.x86_64 \
+              kfreebsd-mfsroot.i386.img kfreebsd-mfsroot.x86_64.img \
+              kfreebsd-mfsroot.i386.gz kfreebsd-mfsroot.x86_64.gz \
+              knetbsd.image.i386 knetbsd.image.x86_64 \
+              kopenbsd.image.i386 kopenbsd.image.x86_64 \
+              knetbsd.miniroot-image.i386.img knetbsd.miniroot-image.x86_64.img \
+              knetbsd.miniroot-image.i386.gz knetbsd.miniroot-image.x86_64.gz
 
 kfreebsd-mfsroot.i386.gz: kfreebsd-mfsroot.i386.img
 	gzip < $< > $@
