@@ -45,6 +45,7 @@ struct disk_dev
   grub_uint64_t           num_blocks;
   unsigned int            log_sector_size;
   grub_uint32_t           opened;
+  grub_uint32_t           dirty;
   grub_uint32_t           valid;
   grub_uint32_t           boot_dev;
 };
@@ -82,6 +83,92 @@ static const char *block_blacklist[] = {
 };
 
 #define STRCMP(a, b) ((a) && (b) && (grub_strcmp (a, b) == 0))
+
+/* Release a device, so that it is opened again the next time it is used. */
+static void
+close_disk (struct disk_dev *dev)
+{
+  if (dev->opened == 0)
+    return;
+
+  grub_ieee1275_close (dev->ihandle);
+  dev->ihandle = 0;
+  dev->opened = 0;
+  dev->dirty = 0;
+}
+
+/* Release a controller, so that open_parent() opens it again when needed. */
+static void
+close_parent (struct parent_dev *op)
+{
+  if (op->ihandle == 0)
+    return;
+
+  grub_ieee1275_close (op->ihandle);
+  op->ihandle = 0;
+}
+
+/* Length of the controller part of a device name, as get_parent_devname() cuts it. */
+static grub_size_t
+controller_len (const char *devname)
+{
+  const char *slash = grub_strrchr (devname, '/');
+
+  return (slash != NULL && slash != devname) ? (grub_size_t) (slash - devname)
+                                             : grub_strlen (devname);
+}
+
+static int
+single_instance_wanted (void)
+{
+  const char *value = grub_env_get ("obdisk_single_instance");
+
+  if (value == NULL)
+    return 0;
+
+  return (grub_strcmp (value, "1") == 0 || grub_strcmp (value, "on") == 0
+          || grub_strcmp (value, "yes") == 0
+          || grub_strcmp (value, "true") == 0);
+}
+
+/*
+ * Some firmware allows only one open instance per disk controller, counting
+ * the controller node itself, and faults if a second is opened - obdisk
+ * otherwise keeps every device open, so referring to a second disk on a
+ * controller is enough to reach it. Release what is held on a controller
+ * before opening something else on it. Devices on other controllers do not
+ * conflict and are left alone. Off unless asked for: closing costs a
+ * reopen, which is slow on firmware that has no such limit.
+ */
+static void
+close_controller_users (const char *controller, grub_size_t clen,
+                        struct disk_dev *keep_disk,
+                        struct parent_dev *keep_parent)
+{
+  struct disk_dev *dev;
+  struct parent_dev *op;
+
+  if (single_instance_wanted () == 0)
+    return;
+
+  FOR_LIST_ELEMENTS (dev, disk_devs)
+    if (dev != keep_disk && dev->opened != 0
+        && controller_len (dev->name) == clen
+        && grub_memcmp (dev->name, controller, clen) == 0)
+      {
+        grub_dprintf ("obdisk", "closing disk %s\n", dev->name);
+        close_disk (dev);
+      }
+
+  FOR_LIST_ELEMENTS (op, parent_devs)
+    if (op != keep_parent && op->ihandle != 0
+        && grub_strlen (op->name) == clen
+        && grub_memcmp (op->name, controller, clen) == 0)
+      {
+        grub_dprintf ("obdisk", "closing controller %s\n", op->name);
+        close_parent (op);
+      }
+}
 
 static char *
 strip_ob_partition (char *path)
@@ -256,13 +343,14 @@ static struct parent_dev *
 open_new_parent (const char *parent)
 {
   struct parent_dev *op = init_parent(parent);
-  grub_ieee1275_ihandle_t ihandle;
+  grub_ieee1275_ihandle_t ihandle = 0;
   grub_ieee1275_phandle_t phandle;
   grub_uint32_t address_cells = 2;
 
   if (op == NULL)
     return NULL;
 
+  close_controller_users (parent, grub_strlen (parent), NULL, NULL);
   grub_ieee1275_open (parent, &ihandle);
 
   if (ihandle == 0)
@@ -277,6 +365,7 @@ open_new_parent (const char *parent)
     {
       grub_error (GRUB_ERR_BAD_DEVICE, "unable to get parent %s", parent);
       grub_print_error ();
+      grub_ieee1275_close (ihandle);
       free_parent_dev (op);
       return NULL;
     }
@@ -311,6 +400,22 @@ open_parent (const char *parent)
 
       if (op != NULL)
         grub_list_push (GRUB_AS_LIST_P (&parent_devs), GRUB_AS_LIST (op));
+    }
+  else if (op->ihandle == 0)
+    {
+      grub_ieee1275_ihandle_t ihandle = 0;
+
+      close_controller_users (parent, grub_strlen (parent), NULL, op);
+      grub_ieee1275_open (parent, &ihandle);
+
+      if (ihandle == 0)
+        {
+          grub_error (GRUB_ERR_BAD_DEVICE, "unable to reopen %s", parent);
+          grub_print_error ();
+          return NULL;
+        }
+
+      op->ihandle = ihandle;
     }
 
   return op;
@@ -375,7 +480,10 @@ canonicalise_disk (const char *devname)
   parent = get_parent_devname (canon);
 
   if (parent == NULL)
-    return NULL;
+    {
+      grub_free (canon);
+      return NULL;
+    }
 
   op = open_parent (parent);
 
@@ -426,6 +534,7 @@ canonicalise_disk (const char *devname)
            * containing a drive that isn't installed in the system.
            */
           grub_free (parent);
+          grub_free (canon);
           return NULL;
         }
 
@@ -433,7 +542,9 @@ canonicalise_disk (const char *devname)
       if (grub_add (grub_strlen (op->name), 1 + node_prefix_len, &real_unit_str_len) ||
           grub_add (real_unit_str_len, grub_strlen (real_unit_address) + 1, &real_unit_str_len))
 	{
+	  grub_free (real_unit_address);
 	  grub_free (parent);
+	  grub_free (canon);
 	  grub_error (GRUB_ERR_OUT_OF_RANGE, N_("overflow detected while obtaining size of canonical name"));
 	  grub_print_error ();
 	  return NULL;
@@ -442,7 +553,9 @@ canonicalise_disk (const char *devname)
       real_canon = grub_malloc (real_unit_str_len);
       if (real_canon == NULL)
 	{
+	  grub_free (real_unit_address);
 	  grub_free (parent);
+	  grub_free (canon);
 	  grub_print_error ();
 	  return NULL;
 	}
@@ -456,6 +569,7 @@ canonicalise_disk (const char *devname)
       grub_snprintf (real_canon, real_unit_str_len, "%s/%s%s",
                      op->name, last_slash + 1, real_unit_address);
 
+      grub_free (real_unit_address);
       grub_free (canon);
       canon = real_canon;
     }
@@ -537,9 +651,18 @@ add_disk (const char *path)
   char *canon;
 
   canon = canonicalise_disk (path);
+
+  /*
+   * Not an error: canonicalise_disk() returns NULL for a devalias naming a
+   * drive that is not installed. Looking that up would reach
+   * grub_strcmp (name, NULL) by way of grub_named_list_find().
+   */
+  if (canon == NULL)
+    return ret;
+
   dev = grub_named_list_find (GRUB_AS_NAMED_LIST (disk_devs), canon);
 
-  if ((canon != NULL) && (dev == NULL))
+  if (dev == NULL)
     {
       struct disk_dev *ob_device;
 
@@ -548,7 +671,7 @@ add_disk (const char *path)
       if (ob_device == NULL)
         ret = grub_error (GRUB_ERR_OUT_OF_MEMORY, "failure to add disk");
     }
-  else if (dev != NULL)
+  else
     dev->valid = 1;
 
   grub_free (canon);
@@ -556,46 +679,146 @@ add_disk (const char *path)
 }
 
 static grub_err_t
-grub_obdisk_read (grub_disk_t disk, grub_disk_addr_t sector,
-		  grub_size_t size, char *dest)
+ensure_open (struct disk_dev *dev, const char *name)
 {
-  grub_err_t ret = GRUB_ERR_NONE;
+  grub_ieee1275_ihandle_t ihandle = 0;
+
+  if (dev->opened != 0)
+    return GRUB_ERR_NONE;
+
+  close_controller_users (dev->name, controller_len (dev->name), dev, NULL);
+
+  if (dev->raw_name != NULL)
+    grub_ieee1275_open (dev->raw_name, &ihandle);
+  else
+    grub_ieee1275_open (dev->name, &ihandle);
+
+  if (ihandle == 0)
+    {
+      grub_printf ("Can't open device %s\n", name);
+      return grub_error (GRUB_ERR_UNKNOWN_DEVICE, "can't open device %s", name);
+    }
+
+  dev->block_size = grub_ieee1275_get_block_size (ihandle);
+  dev->num_blocks = grub_ieee1275_num_blocks (ihandle);
+
+  if (dev->num_blocks == 0)
+    dev->num_blocks = grub_ieee1275_num_blocks64 (ihandle);
+
+  if (dev->num_blocks == 0)
+    dev->num_blocks = GRUB_DISK_SIZE_UNKNOWN;
+
+  if (dev->block_size != 0)
+    dev->log_sector_size = grub_log2ull (dev->block_size);
+  else
+    dev->log_sector_size = 9;
+
+  dev->ihandle = ihandle;
+  dev->opened = 1;
+  return GRUB_ERR_NONE;
+}
+
+static grub_err_t
+obdisk_prepare (grub_disk_t disk, grub_disk_addr_t sector)
+{
   struct disk_dev *dev;
   unsigned long long pos;
   grub_ssize_t result = 0;
+  grub_err_t err;
 
   if (disk->data == NULL)
     return grub_error (GRUB_ERR_BAD_DEVICE, "invalid disk data");
 
-  dev = (struct disk_dev *)disk->data;
+  dev = (struct disk_dev *) disk->data;
+  err = ensure_open (dev, disk->name);
+
+  if (err != GRUB_ERR_NONE)
+    return err;
+
   pos = sector << disk->log_sector_size;
   grub_ieee1275_seek (dev->ihandle, pos, &result);
 
   if (result < 0)
     {
-      dev->opened = 0;
+      close_disk (dev);
       return grub_error (GRUB_ERR_READ_ERROR, "seek error, can't seek block %llu",
                          (long long) sector);
     }
 
+  return GRUB_ERR_NONE;
+}
+
+static grub_err_t
+grub_obdisk_read (grub_disk_t disk, grub_disk_addr_t sector,
+		  grub_size_t size, char *dest)
+{
+  struct disk_dev *dev = (struct disk_dev *) disk->data;
+  grub_ssize_t result = 0;
+  grub_err_t err;
+
+  err = obdisk_prepare (disk, sector);
+
+  if (err != GRUB_ERR_NONE)
+    return err;
   grub_ieee1275_read (dev->ihandle, dest, size << disk->log_sector_size,
                       &result);
 
   if (result != (grub_ssize_t) (size << disk->log_sector_size))
     {
-      dev->opened = 0;
+      close_disk (dev);
       return grub_error (GRUB_ERR_READ_ERROR, N_("failure reading sector 0x%llx "
                                                  "from `%s'"),
                          (unsigned long long) sector,
                          disk->name);
     }
-  return ret;
+
+  return GRUB_ERR_NONE;
+}
+
+static grub_err_t
+grub_obdisk_write (grub_disk_t disk, grub_disk_addr_t sector,
+		   grub_size_t size, const char *src)
+{
+  struct disk_dev *dev = (struct disk_dev *) disk->data;
+  grub_ssize_t result = 0;
+  grub_err_t err;
+
+  err = obdisk_prepare (disk, sector);
+
+  if (err != GRUB_ERR_NONE)
+    return err;
+
+  grub_ieee1275_write (dev->ihandle, src, size << disk->log_sector_size,
+                       &result);
+
+  if (result != (grub_ssize_t) (size << disk->log_sector_size))
+    {
+      close_disk (dev);
+      return grub_error (GRUB_ERR_WRITE_ERROR, N_("failure writing sector 0x%llx "
+                                                  "to `%s'"),
+                         (unsigned long long) sector,
+                         disk->name);
+    }
+
+  dev->dirty = 1;
+  return GRUB_ERR_NONE;
 }
 
 static void
 grub_obdisk_close (grub_disk_t disk)
 {
-  grub_memset (disk, 0, sizeof (*disk));
+  struct disk_dev *dev = (struct disk_dev *) disk->data;
+
+  /*
+   * The firmware does not commit a write until the instance is closed, and
+   * obdisk otherwise keeps a device open for the whole session, so a
+   * save_env with no boot after it was lost on reset. Release a device that
+   * has been written to; ensure_open() opens it again when it is used.
+   */
+  if (dev != NULL && dev->dirty != 0)
+    close_disk (dev);
+
+  disk->data = NULL;
 }
 
 static void
@@ -683,6 +906,8 @@ scan_sparc_sas_2cell (struct parent_dev *op)
           add_disk (buf);
         }
     }
+
+  grub_free (buf);
 }
 
 static void
@@ -1021,10 +1246,18 @@ grub_obdisk_iterate (grub_disk_dev_iterate_hook_t hook, void *hook_data,
   struct disk_dev *dev;
   const char *name;
 
+  /*
+   * Enumerating opens every controller and probes every target on it, which
+   * is expensive, and this is called once per consumer of the device list -
+   * some of which iterate repeatedly. Enumerate once. A device that appears
+   * or disappears mid-session is therefore not reflected in an iteration,
+   * though find_grub_devpath() still enumerates when a name cannot be found.
+   */
   if (pull != GRUB_DISK_PULL_NONE)
     return 0;
 
-  enumerate_devices ();
+  if (disks_enumerated == 0)
+    enumerate_devices ();
 
   FOR_LIST_ELEMENTS (dev, disk_devs)
     {
@@ -1046,8 +1279,8 @@ grub_obdisk_iterate (grub_disk_dev_iterate_hook_t hook, void *hook_data,
 static grub_err_t
 grub_obdisk_open (const char *name, grub_disk_t disk)
 {
-  grub_ieee1275_ihandle_t ihandle = 0;
   struct disk_dev *dev = NULL;
+  grub_err_t err;
 
   if (grub_strncmp (name, IEEE1275_DEV, sizeof (IEEE1275_DEV) - 1) != 0)
     return grub_error (GRUB_ERR_UNKNOWN_DEVICE, "not IEEE1275 device");
@@ -1060,39 +1293,13 @@ grub_obdisk_open (const char *name, grub_disk_t disk)
       return grub_error (GRUB_ERR_UNKNOWN_DEVICE, "%s", name);
     }
 
-  if (dev->opened == 0)
-    {
-      if (dev->raw_name != NULL)
-        grub_ieee1275_open (dev->raw_name, &ihandle);
-      else
-        grub_ieee1275_open (dev->name, &ihandle);
+  err = ensure_open (dev, name);
 
-      if (ihandle == 0)
-        {
-          grub_printf ("Can't open device %s\n", name);
-          return grub_error (GRUB_ERR_UNKNOWN_DEVICE, "can't open device %s", name);
-        }
-
-      dev->block_size = grub_ieee1275_get_block_size (ihandle);
-      dev->num_blocks = grub_ieee1275_num_blocks (ihandle);
-
-      if (dev->num_blocks == 0)
-        dev->num_blocks = grub_ieee1275_num_blocks64 (ihandle);
-
-      if (dev->num_blocks == 0)
-        dev->num_blocks = GRUB_DISK_SIZE_UNKNOWN;
-
-      if (dev->block_size != 0)
-        dev->log_sector_size = grub_log2ull (dev->block_size);
-      else
-        dev->log_sector_size = 9;
-
-      dev->ihandle = ihandle;
-      dev->opened = 1;
-    }
+  if (err != GRUB_ERR_NONE)
+    return err;
 
   disk->total_sectors = dev->num_blocks;
-  disk->id = dev->ihandle;
+  disk->id = (unsigned long) dev;
   disk->data = dev;
   disk->log_sector_size = dev->log_sector_size;
   return GRUB_ERR_NONE;
@@ -1107,6 +1314,7 @@ static struct grub_disk_dev grub_obdisk_dev =
     .disk_open    = grub_obdisk_open,
     .disk_close   = grub_obdisk_close,
     .disk_read    = grub_obdisk_read,
+    .disk_write   = grub_obdisk_write,
   };
 
 void
