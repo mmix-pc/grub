@@ -71,6 +71,7 @@
     matrix:
       - TYPE: native
         TEST:
+          - btrfs_sparse_test
           - cmp_test
           - cpio_test
           - date_test
