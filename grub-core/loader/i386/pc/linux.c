@@ -132,13 +132,12 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   grub_addr_t grub_linux_prot_target;
   grub_err_t err;
 
+  if (argc == 0)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
+
   grub_dl_ref (my_mod);
 
-  if (argc == 0)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
-      goto fail;
-    }
+  grub_loader_unset ();
 
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_LINUX_KERNEL);
   if (! file)
@@ -312,7 +311,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 					   GRUB_LINUX_CL_OFFSET
 					   + maximal_cmdline_size);
     if (err)
-      return err;
+      goto fail;
     grub_linux_real_chunk = get_virtual_current_address (ch);
   }
 
@@ -359,7 +358,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 					   grub_linux_prot_target,
 					   grub_linux16_prot_size);
     if (err)
-      return err;
+      goto fail;
     grub_linux_prot_chunk = get_virtual_current_address (ch);
   }
 
@@ -384,6 +383,7 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
       grub_dl_unref (my_mod);
       loaded = 0;
       grub_relocator_unload (relocator);
+      relocator = NULL;
     }
 
   return grub_errno;

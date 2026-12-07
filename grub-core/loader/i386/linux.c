@@ -671,6 +671,7 @@ grub_linux_unload (void)
   loaded = 0;
   grub_free (linux_cmdline);
   linux_cmdline = 0;
+  free_pages ();
   return GRUB_ERR_NONE;
 }
 
@@ -688,13 +689,12 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   int relocatable;
   grub_uint64_t preferred_address = GRUB_LINUX_BZIMAGE_ADDR;
 
+  if (argc == 0)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
+
   grub_dl_ref (my_mod);
 
-  if (argc == 0)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
-      goto fail;
-    }
+  grub_loader_unset ();
 
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_LINUX_KERNEL);
   if (! file)
@@ -911,12 +911,8 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 	  vid_mode = GRUB_LINUX_VID_MODE_EXTENDED;
 	else if (grub_strcmp (val, "ask") == 0)
 	  {
-	    grub_puts_ (N_("Legacy `ask' parameter no longer supported."));
-
-	    /* We usually would never do this in a loader, but "vga=ask" means user
-	       requested interaction, so it can't hurt to request keyboard input.  */
-	    grub_wait_after_message ();
-
+	    grub_error (GRUB_ERR_BAD_ARGUMENT,
+			N_("Legacy `ask' parameter no longer supported"));
 	    goto fail;
 	  }
 	else
@@ -1059,6 +1055,9 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
     {
       grub_dl_unref (my_mod);
       loaded = 0;
+      grub_free (linux_cmdline);
+      linux_cmdline = 0;
+      free_pages ();
     }
 
   return grub_errno;

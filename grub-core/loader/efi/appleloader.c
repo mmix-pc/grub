@@ -57,7 +57,7 @@ grub_appleloader_boot (void)
   b = grub_efi_system_table->boot_services;
   b->start_image (image_handle, 0, 0);
 
-  grub_appleloader_unload ();
+  grub_loader_unset ();
 
   return grub_errno;
 }
@@ -158,6 +158,8 @@ grub_cmd_appleloader (grub_command_t cmd __attribute__ ((unused)),
   struct devdata *pdev;
 
   grub_dl_ref (my_mod);
+
+  grub_loader_unset ();
 
   /* Initialize some global variables.  */
   image_handle = 0;

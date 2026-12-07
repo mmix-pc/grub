@@ -36,6 +36,10 @@ grub_xnu_resume_unload (void)
   if (grub_xnu_hibernate_image)
     grub_free (grub_xnu_hibernate_image);
   grub_xnu_hibernate_image = 0;
+  grub_relocator_unload (grub_xnu_relocator);
+  grub_xnu_relocator = NULL;
+  grub_xnu_heap_target_start = 0;
+  grub_xnu_heap_size = 0;
   grub_xnu_unlock ();
   return GRUB_ERR_NONE;
 }
@@ -56,7 +60,7 @@ grub_xnu_resume (char *imagename)
   file = grub_file_open (imagename, GRUB_FILE_TYPE_XNU_HIBERNATE_IMAGE
 			 | GRUB_FILE_TYPE_NO_DECOMPRESS);
   if (! file)
-    return 0;
+    return grub_errno;
 
   /* Read the header. */
   if (grub_file_read (file, &hibhead, sizeof (hibhead))
@@ -119,10 +123,7 @@ grub_xnu_resume (char *imagename)
     err = grub_relocator_alloc_chunk_addr (grub_xnu_relocator, &ch, codedest,
 					   codesize + GRUB_XNU_PAGESIZE);
     if (err)
-      {
-	grub_file_close (file);
-	return err;
-      }
+      goto fail;
     code = get_virtual_current_address (ch);
   }
 
@@ -134,10 +135,7 @@ grub_xnu_resume (char *imagename)
 					    GRUB_XNU_PAGESIZE,
 					    GRUB_RELOCATOR_PREFERENCE_NONE, 0);
     if (err)
-      {
-	grub_file_close (file);
-	return err;
-      }
+      goto fail;
     image = get_virtual_current_address (ch);
     target_image = get_physical_target_address (ch);
   }
@@ -147,11 +145,10 @@ grub_xnu_resume (char *imagename)
       || grub_file_read (file, code, codesize)
       != (grub_ssize_t) codesize)
     {
-      grub_file_close (file);
       if (!grub_errno)
 	grub_error (GRUB_ERR_READ_ERROR,
 		    N_("premature end of file %s"), imagename);
-      return grub_errno;
+      goto fail;
     }
 
   /* Read image. */
@@ -159,11 +156,10 @@ grub_xnu_resume (char *imagename)
       || grub_file_read (file, image, hibhead.image_size)
       != (grub_ssize_t) hibhead.image_size)
     {
-      grub_file_close (file);
       if (!grub_errno)
 	grub_error (GRUB_ERR_READ_ERROR,
 		    N_("premature end of file %s"), imagename);
-      return grub_errno;
+      goto fail;
     }
   grub_file_close (file);
 
@@ -185,4 +181,10 @@ grub_xnu_resume (char *imagename)
   /* Prevent module from unloading. */
   grub_xnu_lock ();
   return GRUB_ERR_NONE;
+
+ fail:
+  grub_file_close (file);
+  grub_relocator_unload (grub_xnu_relocator);
+  grub_xnu_relocator = NULL;
+  return grub_errno;
 }

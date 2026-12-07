@@ -166,11 +166,12 @@ grub_chainloader_cmd (const char *filename, grub_chainloader_flags_t flags)
   grub_addr_t part_addr = 0;
   grub_uint8_t *bs, *ptable;
 
+  grub_dl_ref (my_mod);
+  grub_loader_unset ();
+
   rel = grub_relocator_new ();
   if (!rel)
     goto fail;
-
-  grub_dl_ref (my_mod);
 
   file = grub_file_open (filename, GRUB_FILE_TYPE_PCCHAINLOADER
 			 | GRUB_FILE_TYPE_NO_DECOMPRESS);
@@ -258,7 +259,7 @@ grub_chainloader_cmd (const char *filename, grub_chainloader_flags_t flags)
   if (file)
     grub_file_close (file);
 
-  grub_dl_unref (my_mod);
+  grub_chainloader_unload ();
 }
 
 static grub_err_t

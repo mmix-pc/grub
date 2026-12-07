@@ -314,6 +314,7 @@ all_binaries_unload (void)
 
   if (xen_hypervisor)
     single_binary_unload (xen_hypervisor);
+  xen_hypervisor = NULL;
 
   return;
 }
@@ -355,7 +356,6 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
 							     binary->align),
 		      binary->size) != (grub_ssize_t) binary->size)
     {
-      single_binary_unload (binary);
       grub_error (GRUB_ERR_BAD_OS, N_("premature end of file %s"), argv[0]);
       return;
     }
@@ -366,7 +366,6 @@ xen_boot_binary_load (struct xen_boot_binary *binary, grub_file_t file,
       binary->cmdline = grub_zalloc (binary->cmdline_size);
       if (!binary->cmdline)
 	{
-	  single_binary_unload (binary);
 	  grub_error (GRUB_ERR_OUT_OF_MEMORY, N_("out of memory"));
 	  return;
 	}
@@ -458,13 +457,12 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
   struct linux_arch_kernel_header lh;
   grub_file_t file = NULL;
 
+  if (!argc)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
+
   grub_dl_ref (my_mod);
 
-  if (!argc)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
-      goto fail;
-    }
+  grub_loader_unset ();
 
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_XEN_HYPERVISOR);
   if (!file)
@@ -474,14 +472,10 @@ grub_cmd_xen_hypervisor (grub_command_t cmd __attribute__ ((unused)),
     goto fail;
   grub_file_seek (file, 0);
 
-  /* if another module has called grub_loader_set,
-     we need to make sure that another module is unloaded properly */
-  grub_loader_unset ();
-
   xen_hypervisor =
     (struct xen_boot_binary *) grub_zalloc (sizeof (struct xen_boot_binary));
   if (!xen_hypervisor)
-    return grub_errno;
+    goto fail;
 
   xen_hypervisor->is_hypervisor = true;
   xen_hypervisor->align

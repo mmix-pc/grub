@@ -338,9 +338,11 @@ grub_linux_unload (void)
 			 GRUB_EFI_BYTES_TO_PAGES (initrd_end - initrd_start));
   initrd_start = initrd_end = 0;
   grub_free (linux_args);
+  linux_args = NULL;
   if (kernel_addr)
     grub_efi_free_pages ((grub_addr_t) kernel_addr,
 			 GRUB_EFI_BYTES_TO_PAGES (kernel_size));
+  kernel_addr = NULL;
 #if !defined(__i386__) && !defined(__x86_64__)
   grub_fdt_unload ();
 #endif
@@ -630,7 +632,12 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   struct linux_arch_kernel_header lh;
   grub_err_t err;
 
+  if (argc == 0)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
+
   grub_dl_ref (my_mod);
+
+  grub_loader_unset ();
 
   if (grub_is_using_legacy_shim_lock_protocol () == true)
     {
@@ -648,17 +655,9 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 #endif
     }
 
-  if (argc == 0)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
-      goto fail;
-    }
-
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_LINUX_KERNEL);
   if (!file)
     goto fail;
-
-  grub_loader_unset();
 
   kernel_size = grub_file_size (file);
 
@@ -724,11 +723,17 @@ fail:
     }
 
   if (linux_args && !loaded)
-    grub_free (linux_args);
+    {
+      grub_free (linux_args);
+      linux_args = NULL;
+    }
 
   if (kernel_addr && !loaded)
-    grub_efi_free_pages ((grub_addr_t) kernel_addr,
-			 GRUB_EFI_BYTES_TO_PAGES (kernel_size));
+    {
+      grub_efi_free_pages ((grub_addr_t) kernel_addr,
+			   GRUB_EFI_BYTES_TO_PAGES (kernel_size));
+      kernel_addr = NULL;
+    }
 
   return grub_errno;
 }

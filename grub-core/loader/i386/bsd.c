@@ -1460,7 +1460,7 @@ grub_bsd_load_elf (grub_elf_t elf, const char *filename)
 }
 
 static grub_err_t
-grub_bsd_load (int argc, char *argv[])
+grub_bsd_load (int argc, char *argv[], int type)
 {
   grub_file_t file;
   grub_elf_t elf;
@@ -1468,6 +1468,9 @@ grub_bsd_load (int argc, char *argv[])
   grub_dl_ref (my_mod);
 
   grub_loader_unset ();
+
+  kernel_type = type;
+  is_64bit = 0;
 
   grub_memset (&openbsd_ramdisk, 0, sizeof (openbsd_ramdisk));
 
@@ -1508,7 +1511,7 @@ grub_bsd_load (int argc, char *argv[])
 fail:
 
   if (grub_errno != GRUB_ERR_NONE)
-    grub_dl_unref (my_mod);
+    grub_bsd_unload ();
 
   return grub_errno;
 }
@@ -1530,10 +1533,9 @@ grub_bsd_parse_flags (const struct grub_arg_list *state,
 static grub_err_t
 grub_cmd_freebsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 {
-  kernel_type = KERNEL_TYPE_FREEBSD;
   bootflags = grub_bsd_parse_flags (ctxt->state, freebsd_flags);
 
-  if (grub_bsd_load (argc, argv) == GRUB_ERR_NONE)
+  if (grub_bsd_load (argc, argv, KERNEL_TYPE_FREEBSD) == GRUB_ERR_NONE)
     {
       grub_uint32_t unit, slice, part;
 
@@ -1550,11 +1552,11 @@ grub_cmd_freebsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 					      kern_start,
 					      kern_end - kern_start);
 	  if (err)
-	    return err;
+	    goto fail;
 
 	  file = grub_file_open (argv[0], GRUB_FILE_TYPE_BSD_KERNEL);
 	  if (! file)
-	    return grub_errno;
+	    goto fail;
 
 	  if (is_64bit)
 	    err = grub_freebsd_load_elf_meta64 (relocator, file, argv[0],
@@ -1563,22 +1565,22 @@ grub_cmd_freebsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 	    err = grub_freebsd_load_elf_meta32 (relocator, file, argv[0],
 						&kern_end);
 	  if (err)
-	    return err;
+	    goto fail;
 
 	  err = grub_bsd_add_meta (FREEBSD_MODINFO_METADATA |
 				   FREEBSD_MODINFOMD_HOWTO, &data, 4);
 	  if (err)
-	    return err;
+	    goto fail;
 
 	  err = grub_bsd_add_meta (FREEBSD_MODINFO_METADATA |
 				       FREEBSD_MODINFOMD_ENVP, &data, len);
 	  if (err)
-	    return err;
+	    goto fail;
 
 	  err = grub_bsd_add_meta (FREEBSD_MODINFO_METADATA |
 				   FREEBSD_MODINFOMD_KERNEND, &data, len);
 	  if (err)
-	    return err;
+	    goto fail;
 	}
       grub_bsd_get_device (&freebsd_biosdev, &unit, &slice, &part);
       freebsd_zfsguid = 0;
@@ -1591,6 +1593,10 @@ grub_cmd_freebsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
       grub_loader_set (grub_freebsd_boot, grub_bsd_unload, 0);
     }
 
+  return grub_errno;
+
+fail:
+  grub_bsd_unload ();
   return grub_errno;
 }
 
@@ -1607,8 +1613,8 @@ static grub_err_t
 grub_cmd_openbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 {
   grub_uint32_t bootdev;
+  struct grub_openbsd_bootarg_console serial;
 
-  kernel_type = KERNEL_TYPE_OPENBSD;
   bootflags = grub_bsd_parse_flags (ctxt->state, openbsd_flags);
 
   if (ctxt->state[OPENBSD_ROOT_ARG].set && ctxt->state[OPENBSD_ROOT_ARG].arg != NULL)
@@ -1642,14 +1648,13 @@ grub_cmd_openbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
   else
     bootdev = 0;
 
+  grub_memset (&serial, 0, sizeof (serial));
+
   if (ctxt->state[OPENBSD_SERIAL_ARG].set)
     {
-      struct grub_openbsd_bootarg_console serial;
       const char *ptr;
       unsigned port = 0;
       unsigned speed = 9600;
-
-      grub_memset (&serial, 0, sizeof (serial));
 
       if (ctxt->state[OPENBSD_SERIAL_ARG].arg)
 	{
@@ -1674,38 +1679,42 @@ grub_cmd_openbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
       serial.device = (GRUB_OPENBSD_COM_MAJOR << 8) | port;
       serial.speed = speed;
       serial.addr = grub_ns8250_hw_get_port (port);
-
-      grub_bsd_add_meta (OPENBSD_BOOTARG_CONSOLE, &serial, sizeof (serial));
       bootflags |= OPENBSD_RB_SERCONS;
     }
   else
     {
-      struct grub_openbsd_bootarg_console serial;
-
-      grub_memset (&serial, 0, sizeof (serial));
       serial.device = (GRUB_OPENBSD_VGA_MAJOR << 8);
       serial.addr = 0xffffffff;
-      grub_bsd_add_meta (OPENBSD_BOOTARG_CONSOLE, &serial, sizeof (serial));
       bootflags &= ~OPENBSD_RB_SERCONS;
     }
 
-  if (grub_bsd_load (argc, argv) == GRUB_ERR_NONE)
+  if (grub_bsd_load (argc, argv, KERNEL_TYPE_OPENBSD) != GRUB_ERR_NONE)
+    return grub_errno;
+
+  /*
+   * Added after grub_bsd_load(), which frees the tags of the previous
+   * kernel.
+   */
+  if (grub_bsd_add_meta (OPENBSD_BOOTARG_CONSOLE, &serial,
+			 sizeof (serial)) != GRUB_ERR_NONE)
     {
-      grub_loader_set (grub_openbsd_boot, grub_bsd_unload, 0);
-      openbsd_root = bootdev;
+      grub_bsd_unload ();
+      return grub_errno;
     }
 
-  return grub_errno;
+  grub_loader_set (grub_openbsd_boot, grub_bsd_unload, 0);
+  openbsd_root = bootdev;
+
+  return GRUB_ERR_NONE;
 }
 
 static grub_err_t
 grub_cmd_netbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 {
   grub_err_t err;
-  kernel_type = KERNEL_TYPE_NETBSD;
   bootflags = grub_bsd_parse_flags (ctxt->state, netbsd_flags);
 
-  if (grub_bsd_load (argc, argv) == GRUB_ERR_NONE)
+  if (grub_bsd_load (argc, argv, KERNEL_TYPE_NETBSD) == GRUB_ERR_NONE)
     {
       if (is_elf_kernel)
 	{
@@ -1713,14 +1722,14 @@ grub_cmd_netbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 
 	  file = grub_file_open (argv[0], GRUB_FILE_TYPE_BSD_KERNEL);
 	  if (! file)
-	    return grub_errno;
+	    goto fail;
 
 	  if (is_64bit)
 	    err = grub_netbsd_load_elf_meta64 (relocator, file, argv[0], &kern_end);
 	  else
 	    err = grub_netbsd_load_elf_meta32 (relocator, file, argv[0], &kern_end);
 	  if (err)
-	    return err;
+	    goto fail;
 	}
 
       {
@@ -1767,14 +1776,14 @@ grub_cmd_netbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
 	      else
 		serial.addr = grub_strtoul (ptr, &ptr, 0);
 	      if (grub_errno)
-		return grub_errno;
+		goto fail;
 
 	      if (*ptr == ',')
 		{
 		  ptr++;
 		  serial.speed = grub_strtoul (ptr, &ptr, 0);
 		  if (grub_errno)
-		    return grub_errno;
+		    goto fail;
 		}
 	    }
 
@@ -1795,6 +1804,10 @@ grub_cmd_netbsd (grub_extcmd_context_t ctxt, int argc, char *argv[])
       grub_loader_set (grub_netbsd_boot, grub_bsd_unload, 0);
     }
 
+  return grub_errno;
+
+fail:
+  grub_bsd_unload ();
   return grub_errno;
 }
 

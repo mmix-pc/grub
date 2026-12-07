@@ -298,13 +298,12 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   grub_elf_t elf = 0;
   int size;
 
+  if (argc == 0)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
+
   grub_dl_ref (my_mod);
 
-  if (argc == 0)
-    {
-      grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
-      goto out;
-    }
+  grub_loader_unset ();
 
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_LINUX_KERNEL);
   if (!file)
@@ -320,9 +319,6 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 		  N_("this ELF file is not of the right type"));
       goto out;
     }
-
-  /* Release the previously used memory.  */
-  grub_loader_unset ();
 
   if (grub_elf_is_elf64 (elf))
     grub_linux_load64 (elf, argv[0]);
