@@ -222,6 +222,14 @@ grub_util_sparc_setup (const char *dir,
 char *
 grub_install_get_image_targets_string (void);
 
+typedef int (*grub_install_efi_variable_hook_t) (const void *data,
+						  grub_size_t size,
+						  void *hook_data);
+
+int
+grub_install_efi_for_each_variable (grub_install_efi_variable_hook_t hook,
+					     void *hook_data);
+
 const char *
 grub_util_get_target_dirname (const struct grub_install_image_target_desc *t);
 

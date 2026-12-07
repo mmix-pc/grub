@@ -21,8 +21,12 @@
 #include <grub/util/install.h>
 #include <grub/emu/exec.h>
 #include <grub/emu/misc.h>
+#include <grub/util/misc.h>
+#include <grub/i18n.h>
 #include <sys/types.h>
 #include <dirent.h>
+#include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <sys/utsname.h>
@@ -47,6 +51,127 @@ is_not_empty_directory (const char *dir)
 
   closedir (d);
   return 0;
+}
+
+static int
+read_efi_variable (const char *path, void **data, grub_size_t *size)
+{
+  FILE *fp;
+  grub_uint8_t *buffer;
+  grub_size_t allocated = 4096;
+  grub_size_t used = 0;
+
+  fp = grub_util_fopen (path, "rb");
+  if (!fp)
+    return errno ? errno : EIO;
+
+  buffer = xmalloc (allocated);
+  while (!feof (fp))
+    {
+      size_t n;
+
+      if (used == allocated)
+	{
+	  allocated *= 2;
+	  buffer = xrealloc (buffer, allocated);
+	}
+      n = fread (buffer + used, 1, allocated - used, fp);
+      used += n;
+      if (ferror (fp))
+	{
+	  int ret = errno ? errno : EIO;
+	  free (buffer);
+	  fclose (fp);
+	  return ret;
+	}
+    }
+  fclose (fp);
+
+  *data = buffer;
+  *size = used;
+  return 0;
+}
+
+int
+grub_install_efi_for_each_variable (grub_install_efi_variable_hook_t hook,
+					     void *hook_data)
+{
+  const char *efivars = "/sys/firmware/efi/efivars";
+  const char *global_guid = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
+  DIR *dir;
+  struct dirent *entry;
+  int ret = 0;
+  int dir_error = 0;
+
+  dir = opendir (efivars);
+  if (!dir)
+    return errno;
+
+  while (1)
+    {
+      char *path;
+      void *data;
+      grub_size_t size;
+      int read_error;
+      int i;
+
+      errno = 0;
+      entry = readdir (dir);
+      if (!entry)
+	{
+	  dir_error = errno;
+	  break;
+	}
+
+      if (grub_strlen (entry->d_name) != 45
+	  || grub_strncmp (entry->d_name, "Boot", 4) != 0
+	  || entry->d_name[8] != '-'
+	  || grub_strcmp (entry->d_name + 9, global_guid) != 0)
+	continue;
+      for (i = 4; i < 8; i++)
+	if (!((entry->d_name[i] >= '0' && entry->d_name[i] <= '9')
+	      || (entry->d_name[i] >= 'a' && entry->d_name[i] <= 'f')
+	      || (entry->d_name[i] >= 'A' && entry->d_name[i] <= 'F')))
+	  break;
+      if (i != 8)
+	continue;
+
+      path = xasprintf ("%s/%s", efivars, entry->d_name);
+      read_error = read_efi_variable (path, &data, &size);
+      free (path);
+      if (read_error)
+	{
+	  grub_util_warn (_("Unable to read EFI variable `%s': %s"),
+			  entry->d_name, strerror (read_error));
+	  continue;
+	}
+      if (size < sizeof (grub_uint32_t))
+	{
+	  grub_util_warn (_("Unable to read EFI variable `%s': %s"),
+			  entry->d_name, strerror (EIO));
+	  free (data);
+	  continue;
+	}
+
+      /* efivarfs prepends the EFI variable attributes to the payload. */
+      ret = hook ((grub_uint8_t *) data + sizeof (grub_uint32_t),
+		  size - sizeof (grub_uint32_t), hook_data);
+      free (data);
+      if (ret < 0)
+	{
+	  ret = -ret;
+	  break;
+	}
+      if (ret > 0)
+	{
+	  ret = 0;
+	  break;
+	}
+    }
+  if (!ret && dir_error)
+    ret = dir_error;
+  closedir (dir);
+  return ret;
 }
 
 static int
