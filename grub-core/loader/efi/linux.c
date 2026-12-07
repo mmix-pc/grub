@@ -291,6 +291,9 @@ grub_arch_efi_linux_boot_image (grub_addr_t addr, grub_size_t size, char *args)
   loaded_image->load_options_size = len * sizeof (grub_efi_char16_t);
 
   grub_dprintf ("linux", "starting image %p\n", image_handle);
+  grub_dprintf ("linux", "image base %p\n", loaded_image->image_base);
+  grub_dprintf ("linux", "image size 0x%llx\n",
+		(unsigned long long) loaded_image->image_size);
   status = grub_efi_start_image (image_handle, 0, NULL);
 
   /* When successful, not reached */
