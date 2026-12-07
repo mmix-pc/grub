@@ -2136,6 +2136,14 @@ finish_reloc_translation_raw (struct translate_context *ctx, struct grub_mkimage
     }
   *--p = RAW_END_MARKER;
   layout->reloc_size = sz;
+
+  /* Free the list of raw relocations.  */
+  while (ctx->raw_relocs)
+    {
+      struct raw_reloc *next = ctx->raw_relocs->next;
+      free (ctx->raw_relocs);
+      ctx->raw_relocs = next;
+    }
 }
 
 static void
