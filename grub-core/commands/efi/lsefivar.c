@@ -30,8 +30,60 @@ GRUB_MOD_LICENSE ("GPLv3+");
 static const struct grub_arg_option options[] =
 {
   {0, 'l', 0, N_("Dump variable contents"), 0, 0},
+  {0, 'n', 0, N_("Dump specified variable"), 0, 0},
   {0, 0, 0, 0, 0, 0}
 };
+
+static grub_err_t
+parse_guid_and_name (const char *str, struct grub_guid *guid, char **name)
+{
+  grub_uint8_t b[16] = { 0 };
+  int i, k = 0;
+
+  grub_dprintf ("argument", "supplied argument %s\n", str);
+  /* "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx-<name>": GUID is 36 chars,
+   *then a '-', then at least one character of name. 
+   */
+  if (grub_strlen (str) < 38 || str[36] != '-')
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, "invalid GUID/name format");
+
+  for (i = 0; i < 36; i++)
+    {
+      char c = str[i];
+      int n;
+
+      if (i == 8 || i == 13 || i == 18 || i == 23)
+        {
+          if (c != '-')
+            return grub_error (GRUB_ERR_BAD_ARGUMENT, "invalid GUID format");
+          continue;
+        }
+
+      if (c >= '0' && c <= '9')
+        n = c - '0';
+      else if (c >= 'a' && c <= 'f')
+        n = c - 'a' + 10;
+      else if (c >= 'A' && c <= 'F')
+        n = c - 'A' + 10;
+      else
+        return grub_error (GRUB_ERR_BAD_ARGUMENT, "invalid hex digit in GUID");
+
+      b[k / 2] = (b[k / 2] << 4) | n;
+      k++;
+    }
+
+  guid->data1 = ((grub_uint32_t) b[0] << 24) | ((grub_uint32_t) b[1] << 16)
+              | ((grub_uint32_t) b[2] << 8)  |  (grub_uint32_t) b[3];
+  guid->data2 = ((grub_uint16_t) b[4] << 8) | b[5];
+  guid->data3 = ((grub_uint16_t) b[6] << 8) | b[7];
+  grub_memcpy (guid->data4, &b[8], 8);
+
+  *name = grub_strdup (str + 37);
+  if (!*name)
+    return grub_errno;
+
+  return GRUB_ERR_NONE;
+}
 
 static void
 dump_variable_data (const char *variable_name, grub_guid_t *variable_guid)
@@ -47,7 +99,10 @@ dump_variable_data (const char *variable_name, grub_guid_t *variable_guid)
                                                   &data_size, &data,
                                                   &attributes);
   if (status != GRUB_EFI_SUCCESS)
-    return;
+    {
+      grub_error (GRUB_ERR_INVALID_COMMAND, " failed to dump variable\n");
+      return;
+    }
 
   grub_puts_ (N_("Attributes:"));
   if (attributes & GRUB_EFI_VARIABLE_NON_VOLATILE)
@@ -144,12 +199,29 @@ dump_efi_variables (grub_efi_boolean_t dump_variable_content)
 }
 
 static grub_err_t
+dump_efi_variable (const char *name)
+{
+  grub_guid_t vendor_guid;
+  char *variable_name;
+
+  if (parse_guid_and_name (name, &vendor_guid, &variable_name))
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, "invalid argument, expected xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx-<name>\n");
+
+  dump_variable_data (variable_name, &vendor_guid);
+  return GRUB_ERR_NONE;
+}
+
+static grub_err_t
 grub_cmd_lsefivar (grub_extcmd_context_t ctxt,
                    int argc __attribute__ ((unused)),
                    char **argv __attribute__ ((unused)))
 {
+
   if (ctxt->state[0].set)
     return dump_efi_variables (true);
+
+  if (ctxt->state[1].set)
+    return dump_efi_variable (argv[0]);
 
   return dump_efi_variables (false);
 }
