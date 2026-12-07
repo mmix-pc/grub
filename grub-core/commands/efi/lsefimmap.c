@@ -137,6 +137,10 @@ grub_cmd_lsefimmap (grub_command_t cmd __attribute__ ((unused)),
 	grub_printf (" MR");
       if (attr & GRUB_EFI_MEMORY_RO)
 	grub_printf (" RO");
+      if (attr & GRUB_EFI_MEMORY_SP)
+	grub_printf (" SP");
+      if (attr & GRUB_EFI_MEMORY_HOT_PLUGGABLE)
+	grub_printf (" HP");
 
       grub_printf ("\n");
     }
