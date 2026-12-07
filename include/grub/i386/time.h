@@ -22,8 +22,13 @@
 static __inline void
 grub_cpu_idle (void)
 {
-  /* FIXME: this can't work until we handle interrupts.  */
-/*  asm volatile ("hlt"); */
+  /*
+   * FIXME: HLT needs safe interrupt handling and bounded wakeups so
+   * callers can resume polling. Once implemented, HLT must replace
+   * PAUSE below, not just be uncommented alongside it.
+   */
+  /* asm volatile ("hlt"); */
+  asm volatile ("pause");
 }
 
 #endif /* ! KERNEL_CPU_TIME_HEADER */

@@ -42,6 +42,9 @@ static grub_text_mode text_mode = GRUB_TEXT_MODE_UNDEFINED;
 static grub_cursor_mode cursor_mode = GRUB_CURSOR_MODE_UNDEFINED;
 static grub_term_color_state text_colorstate = GRUB_TERM_COLOR_UNDEFINED;
 
+/* Disable failed waits until console input is reinitialized.  */
+static int input_wait_failed;
+
 static grub_uint32_t
 map_char (grub_uint32_t c)
 {
@@ -370,13 +373,16 @@ grub_console_getkeystatus (struct grub_term_input *term)
 static grub_err_t
 grub_efi_console_input_init (struct grub_term_input *term)
 {
+  grub_efi_simple_text_input_ex_interface_t *text_input;
   static grub_guid_t text_input_ex_guid =
     GRUB_EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL_GUID;
 
   if (grub_efi_is_finished)
     return 0;
 
-  grub_efi_simple_text_input_ex_interface_t *text_input = term->data;
+  input_wait_failed = 0;
+
+  text_input = term->data;
   if (text_input)
     return 0;
 
@@ -467,12 +473,63 @@ grub_efi_console_output_fini (struct grub_term_output *term)
   return 0;
 }
 
+static int
+grub_console_wait (struct grub_term_input *term)
+{
+  grub_efi_boot_services_t *b;
+  grub_efi_simple_text_input_ex_interface_t *text_input;
+  grub_efi_event_t events[2];
+  grub_efi_uintn_t index;
+  grub_efi_status_t status;
+
+  if (grub_efi_is_finished || input_wait_failed)
+    return 0;
+
+  text_input = term->data;
+  if (text_input != NULL)
+    events[0] = text_input->wait_for_key;
+  else if (grub_efi_system_table->con_in != NULL)
+    events[0] = grub_efi_system_table->con_in->wait_for_key;
+  else
+    return 0;
+
+  if (events[0] == NULL)
+    return 0;
+
+  b = grub_efi_system_table->boot_services;
+  status = b->create_event (GRUB_EFI_EVT_TIMER, GRUB_EFI_TPL_APPLICATION,
+			    NULL, NULL, &events[1]);
+  if (status != GRUB_EFI_SUCCESS)
+    {
+      input_wait_failed = 1;
+      return 0;
+    }
+
+  /*
+   * Request a 20 ms timeout (EFI uses 100 ns units).  Firmware timer
+   * granularity may round this up.  A timeout ensures we re-poll even if a
+   * firmware key event fails to signal, and lets grub_getkey_noblock () keep
+   * servicing idle network polling.  Do not use Stall (): it may busy-wait.
+   */
+  status = b->set_timer (events[1], GRUB_EFI_TIMER_RELATIVE, 20 * 10000);
+  if (status == GRUB_EFI_SUCCESS)
+    status = b->wait_for_event (ARRAY_SIZE (events), events, &index);
+
+  /* Close also cancels the timer when a key wakes us before it expires.  */
+  if (b->close_event (events[1]) != GRUB_EFI_SUCCESS
+      || status != GRUB_EFI_SUCCESS)
+    input_wait_failed = 1;
+
+  return status == GRUB_EFI_SUCCESS;
+}
+
 static struct grub_term_input grub_console_term_input =
   {
     .name = "console",
     .getkey = grub_console_getkey,
     .getkeystatus = grub_console_getkeystatus,
     .init = grub_efi_console_input_init,
+    .wait = grub_console_wait,
   };
 
 static struct grub_term_output grub_console_term_output =
