@@ -20,7 +20,6 @@
 #include <grub/misc.h>
 #include <grub/safemath.h>
 #include <grub/mm.h>
-#include <grub/safemath.h>
 #include <grub/efi/api.h>
 #include <grub/efi/efi.h>
 #include <grub/cpu/efi/memory.h>
@@ -577,37 +576,33 @@ filter_memory_map (grub_efi_memory_descriptor_t *memory_map,
        desc < memory_map_end;
        desc = NEXT_MEMORY_DESCRIPTOR (desc, desc_size))
     {
-      if (desc->type == GRUB_EFI_CONVENTIONAL_MEMORY
-#if 1
-	  && desc->physical_start <= GRUB_EFI_MAX_USABLE_ADDRESS
-#endif
-	  && desc->physical_start + PAGES_TO_BYTES (desc->num_pages) > 0x100000
-	  && desc->num_pages != 0)
+      grub_uint64_t start, end, size, pages;
+
+      if (desc->type != GRUB_EFI_CONVENTIONAL_MEMORY
+	  || desc->physical_start > GRUB_EFI_MAX_USABLE_ADDRESS
+	  || !desc->num_pages)
+	continue;
+      if (!grub_efi_mmap_region_size (desc, &size))
 	{
-	  grub_memcpy (filtered_desc, desc, desc_size);
-
-	  /* Avoid less than 1MB, because some loaders seem to be confused.  */
-	  if (filtered_desc->physical_start < 0x100000)
-	    {
-	      filtered_desc->num_pages -= BYTES_TO_PAGES (0x100000
-						 - filtered_desc->physical_start);
-	      filtered_desc->physical_start = 0x100000;
-	    }
-
-#if 1
-	  if (BYTES_TO_PAGES (filtered_desc->physical_start)
-	      + filtered_desc->num_pages
-	      > BYTES_TO_PAGES_DOWN (GRUB_EFI_MAX_USABLE_ADDRESS))
-	    filtered_desc->num_pages
-	      = (BYTES_TO_PAGES_DOWN (GRUB_EFI_MAX_USABLE_ADDRESS)
-		 - BYTES_TO_PAGES (filtered_desc->physical_start));
-#endif
-
-	  if (filtered_desc->num_pages == 0)
-	    continue;
-
-	  filtered_desc = NEXT_MEMORY_DESCRIPTOR (filtered_desc, desc_size);
+	  grub_error (GRUB_ERR_OUT_OF_RANGE, "invalid EFI memory region");
+	  return NULL;
 	}
+
+      /* Leave memory below 1 MiB available to loaders.  */
+      start = grub_max (desc->physical_start, 0x100000ULL);
+      end = grub_min (desc->physical_start + size,
+		      ALIGN_DOWN (GRUB_EFI_MAX_USABLE_ADDRESS,
+				  GRUB_EFI_PAGE_SIZE));
+      if (start >= end)
+	continue;
+      pages = BYTES_TO_PAGES_DOWN (end - start);
+      if (!pages)
+	continue;
+
+      grub_memcpy (filtered_desc, desc, desc_size);
+      filtered_desc->physical_start = start;
+      filtered_desc->num_pages = pages;
+      filtered_desc = NEXT_MEMORY_DESCRIPTOR (filtered_desc, desc_size);
     }
 
   return filtered_desc;
@@ -731,13 +726,12 @@ grub_efi_mm_add_regions (grub_size_t required_bytes, unsigned int flags)
       map_size = capacity;
       mm_status = grub_efi_get_memory_map (&map_size, memory_map, NULL,
 					   &desc_size, NULL);
-      if (mm_status > 0 && map_size <= capacity
-	  && desc_size >= sizeof (*memory_map) && map_size % desc_size == 0)
+      if (mm_status > 0)
 	break;
 
       grub_efi_free_pages ((grub_efi_physical_address_t) (grub_addr_t) memory_map,
 			   alloc_size);
-      if (mm_status != 0 || map_size <= capacity)
+      if (mm_status < 0)
 	return grub_error (GRUB_ERR_IO, "cannot get EFI memory map");
       if (ALIGN_UP_OVF (map_size, GRUB_EFI_PAGE_SIZE, &capacity))
 	return grub_error (GRUB_ERR_OUT_OF_RANGE, "EFI memory map is too large");
@@ -750,15 +744,15 @@ grub_efi_mm_add_regions (grub_size_t required_bytes, unsigned int flags)
   filtered_memory_map_end = filter_memory_map (memory_map, filtered_memory_map,
 					       desc_size, memory_map_end);
 
-  /* Sort the filtered descriptors, so that GRUB can allocate pages
-     from smaller regions.  */
-  sort_memory_map (filtered_memory_map, desc_size, filtered_memory_map_end);
-
-  /* Allocate memory regions for GRUB's memory management.  */
-  err = add_memory_regions (filtered_memory_map, desc_size,
-			    filtered_memory_map_end,
-			    BYTES_TO_PAGES (required_bytes),
-			    flags);
+  if (filtered_memory_map_end == NULL)
+    err = grub_errno;
+  else
+    {
+      sort_memory_map (filtered_memory_map, desc_size, filtered_memory_map_end);
+      err = add_memory_regions (filtered_memory_map, desc_size,
+				filtered_memory_map_end,
+				BYTES_TO_PAGES (required_bytes), flags);
+    }
 
 #if 0
   /* For debug.  */

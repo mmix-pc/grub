@@ -22,6 +22,9 @@
 
 #include <grub/types.h>
 #include <grub/err.h>
+#ifdef GRUB_MACHINE_EFI
+#include <grub/efi/api.h>
+#endif
 
 typedef enum grub_memory_type
   {
@@ -48,6 +51,21 @@ typedef int (*grub_memory_hook_t) (grub_uint64_t,
 grub_err_t grub_mmap_iterate (grub_memory_hook_t hook, void *hook_data);
 
 #ifdef GRUB_MACHINE_EFI
+struct grub_efi_mmap_region
+{
+  grub_uint64_t addr;
+  grub_uint64_t size;
+  grub_memory_type_t type;
+};
+
+/* Normalize a final EFI map into caller-provided storage, without allocating
+   memory or modifying the descriptors.  CAPACITY is measured in regions.  On
+   error the scratch regions may be modified, but COUNT is unchanged.  */
+grub_err_t grub_efi_mmap_normalize (const grub_efi_memory_descriptor_t *descs,
+                                  grub_efi_uintn_t size,
+                                  grub_efi_uintn_t desc_size,
+                                  struct grub_efi_mmap_region *regions,
+                                  grub_size_t capacity, grub_size_t *count);
 grub_err_t
 grub_efi_mmap_iterate (grub_memory_hook_t hook, void *hook_data,
 		       int avoid_efi_boot_services);

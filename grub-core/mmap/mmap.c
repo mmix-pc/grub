@@ -242,6 +242,11 @@ grub_mmap_iterate (grub_memory_hook_t hook, void *hook_data)
 	    }
 	}
 
+      /* Resolve all events at this address before reporting a region.  */
+      if (i + 1 < ctx.count
+	  && ctx.scanline_events[i + 1].pos == ctx.scanline_events[i].pos)
+	continue;
+
       /* Determine current region type. */
       curtype = -1;
       {
