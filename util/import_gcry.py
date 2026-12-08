@@ -130,6 +130,9 @@ with open (os.path.join (cipher_dir_out, "crypto.lst"), "w", encoding="utf-8") a
     extra_files = {
         "gcry_camellia": ["camellia.c"], # Main file is camellia-glue.c
         "gcry_sha512"  : ["hash-common.c"],
+        # ECC signature verification (ECDSA, EdDSA, GOST, SM2).
+        "gcry_ecc"     : ["ecc-curves.c", "ecc-misc.c", "ecc-ecdsa.c",
+                          "ecc-eddsa.c", "ecc-gost.c", "ecc-sm2.c"],
     }
     extra_files_list = [x for xs in extra_files.values() for x in xs] + [
         "pubkey-util.c", "rsa-common.c", "dsa-common.c", "md.c", "dilithium-common.c", "dilithium-dep.c", "dilithium.c"]
@@ -149,12 +152,12 @@ with open (os.path.join (cipher_dir_out, "crypto.lst"), "w", encoding="utf-8") a
             chlog = "%s%s: Removed\n" % (chlog, chlognew)
             continue
         # TODO: Support chacha20 and poly1305
-        # TODO: Support ECC
+        # TODO: Support ECDH
         # TODO: Support quantum-resistant
-        if cipher_file in ["poly1305.c", "chacha20.c", "ecc.c", "elgamal.c",
+        if cipher_file in ["poly1305.c", "chacha20.c", "elgamal.c",
                            "sntrup761.c", "mceliece6688128f.c", "kyber-common.c",
                            "kyber.c", "kyber-kdep.c", "kem-ecc.c",
-                           "kem.c"] or re.match (r"^ecc-.*\.c$", cipher_file):
+                           "kem.c", "ecc-ecdh.c"]:
             chlog = "%s%s: Removed\n" % (chlog, chlognew)
             continue
         # TODO: Use optimized versions
@@ -278,7 +281,7 @@ with open (os.path.join (cipher_dir_out, "crypto.lst"), "w", encoding="utf-8") a
                         hold = False
                         # We're optimising for size and exclude anything needing good
                         # randomness.
-                        if re.match ("(_gcry_hash_selftest_check_one|bulk_selftest_setkey|run_selftests|do_tripledes_set_extra_info|selftest|sm4_selftest|_gcry_[a-z0-9_]*_hash_buffers|_gcry_sha1_hash_buffer|tripledes_set2keys|_gcry_rmd160_mixblock|serpent_test|dsa_generate_ext|test_keys|gen_k|sign|gen_x931_parm_xp|generate_x931|generate_key|dsa_generate|dsa_sign|ecc_sign|generate|generate_fips186|_gcry_register_pk_dsa_progress|_gcry_register_pk_ecc_progress|progress|scanval|ec2os|ecc_generate_ext|ecc_generate|ecc_get_param|_gcry_register_pk_dsa_progress|gen_x931_parm_xp|gen_x931_parm_xi|rsa_decrypt|rsa_sign|rsa_generate_ext|rsa_generate|secret|check_exponent|rsa_blind|rsa_unblind|extract_a_from_sexp|curve_free|curve_copy|point_set|_gcry_dsa_gen_rfc6979_k|bits2octets|int2octets|_gcry_md_debug|_gcry_md_selftest|_gcry_md_is_enabled|_gcry_md_is_secure|_gcry_md_init|_gcry_md_info|md_get_algo|_gcry_md_get|_gcry_md_get_algo|_gcry_md_algo_name|search_oid|spec_from_oid|spec_from_name|spec_from_algo|map_algo|cshake_hash_buffers|selftest_seq|mldsa_generate|randombytes|mldsa_sign)", line) is not None and (not re.match ("_gcry_md_hash_buffers",line) and not re.match ("_gcry_md_get_algo_dlen",line)):
+                        if re.match ("(_gcry_hash_selftest_check_one|bulk_selftest_setkey|run_selftests|do_tripledes_set_extra_info|selftest|sm4_selftest|_gcry_[a-z0-9_]*_hash_buffers|_gcry_sha1_hash_buffer|tripledes_set2keys|_gcry_rmd160_mixblock|serpent_test|dsa_generate_ext|test_keys|test_ecdh_only_keys|gen_k|sign|gen_x931_parm_xp|generate_x931|generate_key|dsa_generate|dsa_sign|ecc_sign|generate|generate_fips186|_gcry_register_pk_dsa_progress|_gcry_register_pk_ecc_progress|progress|nist_generate_key|ec2os|ecc_generate_ext|ecc_generate|ecc_get_param|_gcry_register_pk_dsa_progress|gen_x931_parm_xp|gen_x931_parm_xi|rsa_decrypt|rsa_sign|rsa_generate_ext|rsa_generate|secret|check_exponent|rsa_blind|rsa_unblind|extract_a_from_sexp|curve_free|curve_copy|point_set|_gcry_dsa_gen_rfc6979_k|bits2octets|int2octets|_gcry_md_debug|_gcry_md_selftest|_gcry_md_is_enabled|_gcry_md_is_secure|_gcry_md_init|_gcry_md_info|md_get_algo|_gcry_md_get|_gcry_md_get_algo|_gcry_md_algo_name|search_oid|spec_from_oid|spec_from_name|spec_from_algo|map_algo|cshake_hash_buffers|selftest_seq|mldsa_generate|randombytes|mldsa_sign|_gcry_ecc_[a-z0-9]*_sign|_gcry_ecc_eddsa_genkey|eddsa_encodempi)", line) is not None and (not re.match ("_gcry_md_hash_buffers",line) and not re.match ("_gcry_md_get_algo_dlen",line)):
                             skip = 1
                             if not re.match ("selftest", line) is None and cipher_file == "idea.c":
                                 skip = 3
@@ -423,7 +426,7 @@ with open (os.path.join (cipher_dir_out, "crypto.lst"), "w", encoding="utf-8") a
                             chlognew = "%s %s" % (chlognew, chmsg)
                             nch = True
                         continue
-                    m = re.match ("static (int|void) test_keys .*;$", line)
+                    m = re.match ("static (int|void) test_(keys[a-z_]*|ecdh_only_keys) .*;$", line)
                     if not m is None:
                         chmsg = "(test_keys): Removed declaration."
                         if nch:
@@ -486,6 +489,12 @@ with open (os.path.join (cipher_dir_out, "crypto.lst"), "w", encoding="utf-8") a
                     m = re.match ("static const char sample_public_key", line)
                     if not m is None:
                         skip_statement = True
+                        continue
+                    # ECC self-test data, unused once the self-tests are removed.
+                    m = re.match (r"static const char \*?(ecdsa|ed25519|ed448|rfc6979_ecdsa)_[a-z0-9_]* *(\[\])? *=", line)
+                    if cipher_file == "ecc.c" and m is not None:
+                        if re.search (";", line) is None:
+                            skip_statement = True
                         continue
                     m = re.match ("static void sign|static gpg_err_code_t sign|static gpg_err_code_t generate",
                                   line)
@@ -585,14 +594,23 @@ with open (os.path.join (cipher_dir_out, "crypto.lst"), "w", encoding="utf-8") a
                         if len (ciphernames) > 0 or len (mdnames) > 0:
                             confutil.write ("  common = grub-core/lib/libgcrypt-grub/cipher/%s;\n" % src)
                     if modname == "gcry_ecc":
-                        conf.write ("  common = lib/libgcrypt-grub/mpi/ec.c;\n")
+                        # ec-nist.c is only built without ASM_DISABLED.
+                        for src in ["ec.c", "ec-ed25519.c"]:
+                            conf.write ("  common = lib/libgcrypt-grub/mpi/%s;\n" % src)
+                        # Context objects, used by the EC code.
+                        conf.write ("  common = lib/libgcrypt-grub/src/context.c;\n")
                         conf.write ("  cflags = '$(CFLAGS_GCRY) -Wno-redundant-decls';\n")
                     elif modname in ["gcry_rijndael", "gcry_md4", "gcry_md5", "gcry_rmd160", "gcry_sha1", "gcry_sha256", "gcry_sha512", "gcry_tiger"]:
                         # Alignment checked by hand
                         conf.write ("  cflags = '$(CFLAGS_GCRY) -Wno-cast-align';\n")
                     else:
                         conf.write ("  cflags = '$(CFLAGS_GCRY)';\n")
-                    conf.write ("  cppflags = '$(CPPFLAGS_GCRY)';\n")
+                    if modname == "gcry_ecc":
+                        # ecc-curves.c includes mpi-internal.h.  Like the rest of
+                        # libgcrypt in GRUB, use the generic C code, not assembly.
+                        conf.write ("  cppflags = '$(CPPFLAGS_GCRY) -I$(srcdir)/lib/libgcrypt-grub/mpi -DASM_DISABLED=1';\n")
+                    else:
+                        conf.write ("  cppflags = '$(CPPFLAGS_GCRY)';\n")
                     conf.write ("};\n\n")
                     if nch:
                         chlog = "%s%s\n" % (chlog, chlognew)
@@ -720,6 +738,13 @@ with open (os.path.join (cipher_dir_out, "crypto.lst"), "w", encoding="utf-8") a
         fw.write ("#include <grub/crypto.h>\n")
         fw.write ("#include <cipher_wrap.h>\n")
         chlog = "%s	* cipher.h: Likewise.\n" % chlog
+
+    # mpi/ec.c and mpi/ec-nist.c include cipher.h too.
+    outfile = os.path.join (mpidir, "cipher.h")
+    with open (outfile, "w", encoding="utf-8") as fw:
+        fw.write ("#include <grub/crypto.h>\n")
+        fw.write ("#include <cipher_wrap.h>\n")
+        chlog = "%s	* mpi/cipher.h: Likewise.\n" % chlog
 
     outfile = os.path.join (cipher_dir_out, "g10lib.h")
     with open (outfile, "w", encoding="utf-8") as fw:
