@@ -12,9 +12,9 @@
       - TARGET: loongarch64-linux
         PLATFORM: [efi]
       - TARGET: mips-linux-gnu
-        PLATFORM: [arc, qemu_mips]
+        PLATFORM: [arc, malta]
       - TARGET: mipsel-linux-gnu
-        PLATFORM: [arc, loongson, qemu_mips]
+        PLATFORM: [arc, loongson, malta]
       - TARGET: powerpc64-linux-gnu
         PLATFORM: [ieee1275]
       - TARGET: powerpc64le-linux-gnu

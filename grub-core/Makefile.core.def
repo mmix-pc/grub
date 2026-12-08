@@ -116,7 +116,7 @@ kernel = {
   powerpc_ieee1275_ldflags = '$(TARGET_IMG_BASE_LDOPT)$(TARGET_IMG_BASE_LDOPT_ARG_SEP)0x200000';
   sparc64_ieee1275_ldflags = '$(TARGET_IMG_BASE_LDOPT)$(TARGET_IMG_BASE_LDOPT_ARG_SEP)0x4400';
   mips_arc_ldflags         = '$(TARGET_IMG_BASE_LDOPT)$(TARGET_IMG_BASE_LDOPT_ARG_SEP)$(TARGET_LINK_ADDR)';
-  mips_qemu_mips_ldflags   = '$(TARGET_IMG_BASE_LDOPT)$(TARGET_IMG_BASE_LDOPT_ARG_SEP)0x80200000';
+  mips_malta_ldflags       = '$(TARGET_IMG_BASE_LDOPT)$(TARGET_IMG_BASE_LDOPT_ARG_SEP)0x80200000';
 
   mips_arc_cppflags = '-DGRUB_DECOMPRESSOR_LINK_ADDR=$(TARGET_DECOMPRESSOR_LINK_ADDR)';
   i386_qemu_cppflags     = '-DGRUB_BOOT_MACHINE_LINK_ADDR=$(GRUB_BOOT_MACHINE_LINK_ADDR)';
@@ -313,15 +313,11 @@ kernel = {
   mips = kern/mips/dl.c;
   mips = kern/mips/init.c;
 
-  mips_qemu_mips = kern/mips/qemu_mips/init.c;
-  mips_qemu_mips = term/ns8250.c;
-  mips_qemu_mips = term/serial.c;
-  mips_qemu_mips = term/at_keyboard.c;
-  mips_qemu_mips = term/ps2.c;
-  mips_qemu_mips = commands/boot.c;
-  mips_qemu_mips = commands/keylayouts.c;
-  mips_qemu_mips = term/i386/pc/vga_text.c;
-  mips_qemu_mips = kern/vga_init.c;
+  mips_malta = kern/mips/malta/init.c;
+  mips_malta = term/ns8250.c;
+  mips_malta = term/serial.c;
+  mips_malta = kern/mips/malta/pci.c;
+  mips_malta = bus/pci.c;
 
   mips_arc = kern/mips/arc/init.c;
   mips_arc = term/arc/console.c;
@@ -627,7 +623,9 @@ module = {
 module = {
   name = cs5536;
   x86 = bus/cs5536.c;
+  mips_malta = bus/cs5536.c;
   enable = x86;
+  enable = mips_malta;
 };
 
 module = {
@@ -706,7 +704,6 @@ module = {
 
   enable = x86;
   enable = mips_loongson;
-  enable = mips_qemu_mips;
 };
 
 module = {
@@ -906,6 +903,7 @@ module = {
   enable = sparc64_ieee1275;
   enable = powerpc_ieee1275;
   enable = mips_arc;
+  enable = mips_malta;
   enable = ia64_efi;
   enable = arm_efi;
   enable = arm64_efi;
@@ -1011,7 +1009,7 @@ module = {
   sparc64_ieee1275 = lib/ieee1275/reboot.c;
   mips_arc = lib/mips/arc/reboot.c;
   mips_loongson = lib/mips/loongson/reboot.c;
-  mips_qemu_mips = lib/mips/qemu_mips/reboot.c;
+  mips_malta = lib/mips/malta/reboot.c;
   xen = lib/xen/reboot.c;
   i386_xen_pvh = lib/xen/reboot.c;
   uboot = lib/uboot/reboot.c;
@@ -1052,7 +1050,6 @@ module = {
   name = hdparm;
   common = commands/hdparm.c;
   enable = pci;
-  enable = mips_qemu_mips;
 };
 
 module = {
@@ -1380,7 +1377,6 @@ module = {
   name = ata;
   common = disk/ata.c;
   enable = pci;
-  enable = mips_qemu_mips;
 };
 
 module = {
@@ -1399,7 +1395,6 @@ module = {
   name = pata;
   common = disk/pata.c;
   enable = pci;
-  enable = mips_qemu_mips;
 };
 
 module = {
@@ -2652,6 +2647,7 @@ module = {
   name = keylayouts;
   common = commands/keylayouts.c;
   enable = x86;
+  enable = mips_malta;
 };
 
 module = {
