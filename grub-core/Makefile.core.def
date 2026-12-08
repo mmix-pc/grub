@@ -2885,3 +2885,8 @@ module = {
   cflags = '-Wno-uninitialized';
   cppflags = '-I$(srcdir)/lib/libtasn1-grub -I$(srcdir)/tests/asn1/';
 };
+
+module = {
+  name = crypto_cred_registry;
+  common = commands/crypto_cred_registry.c;
+};

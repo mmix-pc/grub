@@ -28,6 +28,7 @@
 #include <grub/i18n.h>
 #include <grub/charset.h>
 #include <grub/safemath.h>
+#include <grub/crypto_cred_registry.h>
 
 enum update_mode
   {
@@ -1389,6 +1390,8 @@ grub_menu_entry_run (grub_menu_entry_t entry)
       grub_errno = GRUB_ERR_NONE;
       return;
     }
+
+  grub_crypto_cred_registry_clear_all ();
 
   screen = make_screen (entry);
   if (! screen)
