@@ -40,7 +40,7 @@ static struct grub_procfs_entry entry =
 static void
 linux_initrd_test (void)
 {
-  char *args[] =
+  char paths[][sizeof ("newc:a/bb/w:(proc)/linux_initrd_test")] =
     {
       "newc:a/b/x:(proc)/linux_initrd_test",
       "newc:a/b/y:(proc)/linux_initrd_test",
@@ -49,6 +49,7 @@ linux_initrd_test (void)
       "(proc)/linux_initrd_test",
       "newc:a/b/q:(proc)/linux_initrd_test"
     };
+  char *args[ARRAY_SIZE (paths)];
   /* Expected record offsets in the two newc archives.  */
   static const struct
   {
@@ -78,6 +79,9 @@ linux_initrd_test (void)
   char *buf;
   grub_size_t i;
   grub_err_t err;
+
+  for (i = 0; i < ARRAY_SIZE (paths); i++)
+    args[i] = paths[i];
 
   grub_errno = GRUB_ERR_NONE;
   grub_procfs_register (entry.name, &entry);
