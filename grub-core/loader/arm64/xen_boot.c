@@ -212,7 +212,7 @@ finalize_params_xen_boot (void)
 
   xen_boot_fdt = grub_fdt_load (additional_size);
   if (!xen_boot_fdt)
-    return grub_error (GRUB_ERR_IO, "failed to get FDT");
+    return grub_errno;
 
   if (xen_hypervisor)
     {
@@ -243,8 +243,11 @@ finalize_params_xen_boot (void)
       }
   }
 
-  if (grub_fdt_install() == GRUB_ERR_NONE)
+  if (grub_fdt_install () == GRUB_ERR_NONE)
     return GRUB_ERR_NONE;
+
+  grub_fdt_unload ();
+  return grub_errno;
 
 fail:
   grub_fdt_unload ();

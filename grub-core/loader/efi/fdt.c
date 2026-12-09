@@ -25,6 +25,7 @@
 #include <grub/command.h>
 #include <grub/extcmd.h>
 #include <grub/file.h>
+#include <grub/safemath.h>
 #include <grub/efi/efi.h>
 #include <grub/efi/fdtload.h>
 #include <grub/efi/memory.h>
@@ -32,6 +33,7 @@
 
 static void *loaded_fdt;
 static void *fdt;
+static grub_efi_uintn_t fdt_pages;
 
 #define FDT_ADDR_CELLS_STRING "#address-cells"
 #define FDT_SIZE_CELLS_STRING "#size-cells"
@@ -51,29 +53,32 @@ void *
 grub_fdt_load (grub_size_t additional_size)
 {
   void *raw_fdt;
-  unsigned int size;
+  grub_uint32_t size, total_size;
 
-  if (fdt)
-    {
-      size = GRUB_EFI_BYTES_TO_PAGES (grub_fdt_get_totalsize (fdt));
-      grub_efi_free_pages ((grub_addr_t) fdt, size);
-    }
+  grub_fdt_unload ();
+  if (grub_efi_fdt_restore () != GRUB_ERR_NONE)
+    return NULL;
 
   if (loaded_fdt)
     raw_fdt = loaded_fdt;
   else
-    raw_fdt = grub_efi_get_firmware_fdt();
+    raw_fdt = grub_efi_get_firmware_fdt ();
 
   if (raw_fdt)
-      size = grub_fdt_get_totalsize (raw_fdt);
+    size = grub_fdt_get_totalsize (raw_fdt);
   else
-      size = GRUB_FDT_EMPTY_TREE_SZ + FDT_ADDR_SIZE_EXTRA;
+    size = GRUB_FDT_EMPTY_TREE_SZ + FDT_ADDR_SIZE_EXTRA;
 
-  size += additional_size;
+  if (grub_add (size, additional_size, &total_size))
+    {
+      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("device tree too large"));
+      return NULL;
+    }
 
-  grub_dprintf ("linux", "allocating %d bytes for fdt\n", size);
+  grub_dprintf ("linux", "allocating %u bytes for fdt\n", total_size);
+  fdt_pages = GRUB_EFI_BYTES_TO_PAGES ((grub_uint64_t) total_size);
   fdt = grub_efi_allocate_pages_real (GRUB_EFI_MAX_USABLE_ADDRESS,
-				      GRUB_EFI_BYTES_TO_PAGES (size),
+				      fdt_pages,
 				      GRUB_EFI_ALLOCATE_MAX_ADDRESS,
 				      GRUB_EFI_ACPI_RECLAIM_MEMORY);
   if (!fdt)
@@ -81,12 +86,12 @@ grub_fdt_load (grub_size_t additional_size)
 
   if (raw_fdt)
     {
-      grub_memmove (fdt, raw_fdt, size - additional_size);
-      grub_fdt_set_totalsize (fdt, size);
+      grub_memmove (fdt, raw_fdt, size);
+      grub_fdt_set_totalsize (fdt, total_size);
     }
   else
     {
-      grub_fdt_create_empty_tree (fdt, size);
+      grub_fdt_create_empty_tree (fdt, total_size);
       grub_fdt_set_prop32 (fdt, 0, FDT_ADDR_CELLS_STRING, 2);
       grub_fdt_set_prop32 (fdt, 0, FDT_SIZE_CELLS_STRING, 2);
     }
@@ -96,30 +101,29 @@ grub_fdt_load (grub_size_t additional_size)
 grub_err_t
 grub_fdt_install (void)
 {
-  grub_efi_boot_services_t *b;
-  static grub_guid_t fdt_guid = GRUB_EFI_DEVICE_TREE_GUID;
-  grub_efi_status_t status;
+  if (!fdt)
+    {
+      if (!loaded_fdt)
+        return grub_efi_fdt_restore ();
 
-  if (fdt == NULL && loaded_fdt == NULL)
-    return GRUB_ERR_NONE;
+      if (!grub_fdt_load (0))
+        return grub_errno;
+    }
 
-  b = grub_efi_system_table->boot_services;
-  status = b->install_configuration_table (&fdt_guid, fdt ? fdt : loaded_fdt);
-  if (status != GRUB_EFI_SUCCESS)
-    return grub_error (GRUB_ERR_IO, "failed to install FDT");
+  if (grub_efi_fdt_install (fdt, fdt_pages) != GRUB_ERR_NONE)
+    return grub_errno;
 
-  grub_dprintf ("fdt", "Installed/updated FDT configuration table @ %p\n",
-		fdt ? fdt : loaded_fdt);
+  fdt = NULL;
   return GRUB_ERR_NONE;
 }
 
 void
-grub_fdt_unload (void) {
-  if (!fdt) {
+grub_fdt_unload (void)
+{
+  if (!fdt)
     return;
-  }
-  grub_efi_free_pages ((grub_addr_t) fdt,
-		       GRUB_EFI_BYTES_TO_PAGES (grub_fdt_get_totalsize (fdt)));
+
+  grub_efi_free_pages ((grub_addr_t) fdt, fdt_pages);
   fdt = NULL;
 }
 
@@ -129,28 +133,31 @@ grub_cmd_devicetree (grub_command_t cmd __attribute__ ((unused)),
 {
   grub_file_t dtb;
   void *blob = NULL;
-  int size;
-
-  if (loaded_fdt)
-    grub_free (loaded_fdt);
-  loaded_fdt = NULL;
+  grub_off_t size;
 
   /* No arguments means "use firmware FDT".  */
   if (argc == 0)
     {
+      grub_free (loaded_fdt);
+      loaded_fdt = NULL;
       return GRUB_ERR_NONE;
     }
 
   dtb = grub_file_open (argv[0], GRUB_FILE_TYPE_DEVICE_TREE_IMAGE);
   if (!dtb)
-    goto out;
+    return grub_errno;
 
   size = grub_file_size (dtb);
+  if (size > GRUB_UINT_MAX || size > GRUB_SSIZE_MAX)
+    {
+      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("device tree too large"));
+      goto out;
+    }
   blob = grub_memalign (FDT_BLOB_ALIGNMENT, size);
   if (!blob)
     goto out;
 
-  if (grub_file_read (dtb, blob, size) < size)
+  if (grub_file_read (dtb, blob, size) < (grub_ssize_t) size)
     {
       if (!grub_errno)
 	grub_error (GRUB_ERR_BAD_OS, N_("premature end of file %s"), argv[0]);
@@ -164,15 +171,23 @@ grub_cmd_devicetree (grub_command_t cmd __attribute__ ((unused)),
     }
 
 out:
-  if (dtb)
+  if (grub_errno != GRUB_ERR_NONE)
+    {
+      struct grub_error_saved saved_err;
+
+      grub_error_save (&saved_err);
+      grub_file_close (dtb);
+      grub_error_load (&saved_err);
+    }
+  else
     grub_file_close (dtb);
 
-  if (blob)
+  if (grub_errno != GRUB_ERR_NONE)
+    grub_free (blob);
+  else
     {
-      if (grub_errno == GRUB_ERR_NONE)
-	loaded_fdt = blob;
-      else
-	grub_free (blob);
+      grub_free (loaded_fdt);
+      loaded_fdt = blob;
     }
 
   return grub_errno;
@@ -224,6 +239,8 @@ GRUB_MOD_INIT (fdt)
 
 GRUB_MOD_FINI (fdt)
 {
+  grub_fdt_unload ();
+  grub_free (loaded_fdt);
   grub_unregister_command (cmd_devicetree);
   grub_unregister_extcmd (cmd_fdtdump);
 }

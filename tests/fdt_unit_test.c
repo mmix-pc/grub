@@ -26,6 +26,8 @@
  * coverage of this code.
  */
 
+#include <stddef.h>
+
 #include <grub/fdt.h>
 #include <grub/misc.h>
 #include <grub/test.h>

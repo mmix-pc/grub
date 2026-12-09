@@ -161,6 +161,10 @@ grub_machine_get_bootlocation (char **device, char **path)
 void
 grub_efi_fini (void)
 {
+#if defined (__arm__) || defined (__aarch64__) || defined (__riscv) || defined (__loongarch__)
+  if (grub_efi_fdt_restore () != GRUB_ERR_NONE)
+    grub_print_error ();
+#endif
   grub_efidisk_fini ();
   grub_console_fini ();
 }
