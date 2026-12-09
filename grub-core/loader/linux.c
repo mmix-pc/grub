@@ -29,12 +29,15 @@ struct grub_linux_initrd_component
 {
   grub_file_t file;
   char *newc_name;
+  grub_size_t *dirs;
+  grub_size_t ndirs;
   grub_off_t size;
 };
 
 struct dir
 {
-  char *name;
+  const char *name;
+  grub_size_t len;
   struct dir *next;
   struct dir *child;
 };
@@ -56,6 +59,23 @@ set_field (char *var, grub_uint32_t val)
     *ptr++ = hex((val >> i) & 0xf);
 }
 
+/* NAME_LEN excludes the terminating NUL.  */
+static grub_err_t
+newc_header_size (grub_size_t name_len, grub_size_t *size)
+{
+  grub_size_t namesize, total;
+
+  if (grub_add (name_len, 1, &namesize) || namesize > GRUB_UINT_MAX
+      || grub_add (sizeof (struct newc_head), namesize, &total)
+      || ALIGN_UP_OVF (total, 4, size))
+    {
+      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("the initrd is too big"));
+      return GRUB_ERR_OUT_OF_RANGE;
+    }
+
+  return GRUB_ERR_NONE;
+}
+
 static grub_uint8_t *
 make_header (grub_uint8_t *ptr,
 	     const char *name, grub_size_t len,
@@ -63,10 +83,8 @@ make_header (grub_uint8_t *ptr,
 	     grub_off_t fsize)
 {
   struct newc_head *head = (struct newc_head *) ptr;
-  grub_uint8_t *optr;
   grub_size_t oh = 0;
 
-  grub_dprintf ("linux", "newc: Creating path '%s', mode=%s%o, size=%" PRIuGRUB_OFFSET "\n", name, (mode == 0) ? "" : "0", mode, fsize);
   grub_memcpy (head->magic, "070701", 6);
   set_field (head->ino, 0);
   set_field (head->mode, mode);
@@ -81,11 +99,13 @@ make_header (grub_uint8_t *ptr,
   set_field (head->rdevminor, 0);
   set_field (head->namesize, len);
   set_field (head->check, 0);
-  optr = ptr;
   ptr += sizeof (struct newc_head);
-  grub_memcpy (ptr, name, len);
+  grub_memcpy (ptr, name, len - 1);
+  ptr[len - 1] = '\0';
+  grub_dprintf ("linux", "newc: Creating path '%s', mode=%s%o, size=%" PRIuGRUB_OFFSET "\n",
+		(const char *) ptr, (mode == 0) ? "" : "0", mode, fsize);
   ptr += len;
-  oh = ALIGN_UP_OVERHEAD (ptr - optr, 4);
+  oh = ALIGN_UP_OVERHEAD (sizeof (struct newc_head) + len, 4);
   grub_memset (ptr, 0, oh);
   ptr += oh;
   return ptr;
@@ -98,17 +118,29 @@ free_dir (struct dir *root)
     return;
   free_dir (root->next);
   free_dir (root->child);
-  grub_free (root->name);
   grub_free (root);
 }
 
 static grub_err_t
-insert_dir (const char *name, struct dir **root,
-	    grub_uint8_t *ptr, grub_size_t *size)
+prepare_dirs (struct grub_linux_initrd_component *component, struct dir **root,
+	      grub_size_t *size)
 {
-  struct dir *cur, **head = root;
+  const char *name = component->newc_name;
   const char *cb, *ce = name;
+  const char *p;
+  grub_size_t capacity = 0;
+  struct dir *cur;
+
   *size = 0;
+  for (p = name; *p; p++)
+    if (*p == '/')
+      capacity++;
+  if (capacity)
+    {
+      component->dirs = grub_calloc (capacity, sizeof (*component->dirs));
+      if (!component->dirs)
+	return grub_errno;
+    }
 
   while (1)
     {
@@ -118,47 +150,30 @@ insert_dir (const char *name, struct dir **root,
 	break;
 
       for (cur = *root; cur; cur = cur->next)
-	if (grub_memcmp (cur->name, cb, ce - cb) == 0
-	    && cur->name[ce - cb] == 0)
+	if (cur->len == (grub_size_t) (ce - cb)
+	    && grub_memcmp (cur->name, cb, ce - cb) == 0)
 	  break;
       if (!cur)
 	{
 	  struct dir *n;
+	  grub_size_t header_size;
+
+	  if (newc_header_size (ce - name, &header_size))
+	    return grub_errno;
+	  if (grub_add (*size, header_size, size))
+	    return grub_error (GRUB_ERR_OUT_OF_RANGE, N_("the initrd is too big"));
+
 	  n = grub_zalloc (sizeof (*n));
 	  if (!n)
-	    return 0;
-	  n->next = *head;
-	  n->name = grub_strndup (cb, ce - cb);
-	  if (ptr)
-	    {
-	      /*
-	       * Create the substring with the trailing NUL byte
-	       * to be included in the cpio header.
-	       */
-	      char *tmp_name = grub_strndup (name, ce - name);
-	      if (!tmp_name) {
-		grub_free (n->name);
-		grub_free (n);
-		return grub_errno;
-	      }
-	      ptr = make_header (ptr, tmp_name, ce - name + 1,
-				 040777, 0);
-	      grub_free (tmp_name);
-	    }
-	  if (grub_add (*size,
-		        ALIGN_UP ((ce - (char *) name + 1)
-				  + sizeof (struct newc_head), 4),
-			size))
-	    {
-	      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("overflow is detected"));
-	      grub_free (n->name);
-	      grub_free (n);
-	      return grub_errno;
-	    }
-	  *head = n;
+	    return grub_errno;
+	  n->name = cb;
+	  n->len = ce - cb;
+	  n->next = *root;
+	  *root = n;
+	  component->dirs[component->ndirs++] = ce - name;
 	  cur = n;
 	}
-      root = &cur->next;
+      root = &cur->child;
     }
   return GRUB_ERR_NONE;
 }
@@ -172,70 +187,46 @@ grub_initrd_init (int argc, char *argv[],
   struct dir *root = 0;
 
   initrd_ctx->nfiles = 0;
-  initrd_ctx->components = 0;
-
+  initrd_ctx->size = 0;
   initrd_ctx->components = grub_calloc (argc, sizeof (initrd_ctx->components[0]));
   if (!initrd_ctx->components)
     return grub_errno;
 
-  initrd_ctx->size = 0;
-
   for (i = 0; i < argc; i++)
     {
+      struct grub_linux_initrd_component *component = &initrd_ctx->components[i];
       const char *fname = argv[i];
 
-      initrd_ctx->size = ALIGN_UP (initrd_ctx->size, 4);
+      initrd_ctx->nfiles++;
+      if (ALIGN_UP_OVF (initrd_ctx->size, 4, &initrd_ctx->size))
+	goto overflow;
 
-      if (grub_memcmp (argv[i], "newc:", 5) == 0)
+      if (grub_strncmp (fname, "newc:", 5) == 0)
 	{
-	  const char *ptr, *eptr;
-	  ptr = argv[i] + 5;
+	  const char *ptr = fname + 5;
+	  const char *eptr;
+
 	  while (*ptr == '/')
 	    ptr++;
 	  eptr = grub_strchr (ptr, ':');
 	  if (eptr)
 	    {
-	      grub_size_t dir_size, name_len;
+	      grub_size_t dir_size, header_size;
 
-	      initrd_ctx->components[i].newc_name = grub_strndup (ptr, eptr - ptr);
-	      if (!initrd_ctx->components[i].newc_name ||
-		  insert_dir (initrd_ctx->components[i].newc_name, &root, 0,
-			      &dir_size))
-		{
-		  /*
-		   * newc_name is freed explicitly here because it was just
-		   * allocated for this iteration's component, but nfiles
-		   * (the bound grub_initrd_close() uses to free
-		   * components[]. newc_name) is only incremented once the
-		   * component's file is successfully opened below -- so
-		   * without this, a failing insert_dir() here would leak it.
-		   * root is freed here for the same reason the overflow:
-		   * path below frees it: insert_dir() may have already
-		   * linked directory nodes (from this or earlier newc:
-		   * components) into it before failing/returning.
-		   */
-		  grub_free (initrd_ctx->components[i].newc_name);
-		  free_dir (root);
-		  grub_initrd_close (initrd_ctx);
-		  return grub_errno;
-		}
-	      name_len = grub_strlen (initrd_ctx->components[i].newc_name) + 1;
-	      if (grub_add (initrd_ctx->size,
-			    ALIGN_UP (sizeof (struct newc_head) + name_len, 4),
-			    &initrd_ctx->size) ||
-		  grub_add (initrd_ctx->size, dir_size, &initrd_ctx->size))
-		{
-		  /*
-		   * Same leak as above: nfiles does not cover this
-		   * iteration's newc_name yet.
-		   */
-		  grub_free (initrd_ctx->components[i].newc_name);
-		  goto overflow;
-		}
-	      newc = 1;
+	      if (newc_header_size (eptr - ptr, &header_size))
+		goto fail;
+	      component->newc_name = grub_strndup (ptr, eptr - ptr);
+	      if (!component->newc_name
+		  || prepare_dirs (component, &root, &dir_size))
+		goto fail;
+	      if (grub_add (initrd_ctx->size, header_size, &initrd_ctx->size)
+		  || grub_add (initrd_ctx->size, dir_size, &initrd_ctx->size))
+		goto overflow;
 	      fname = eptr + 1;
 	    }
 	}
+      if (component->newc_name)
+	newc = 1;
       else if (newc)
 	{
 	  if (grub_add (initrd_ctx->size,
@@ -247,50 +238,36 @@ grub_initrd_init (int argc, char *argv[],
 	  root = 0;
 	  newc = 0;
 	}
-      initrd_ctx->components[i].file = grub_file_open (fname,
-						       GRUB_FILE_TYPE_LINUX_INITRD
-						       | GRUB_FILE_TYPE_NO_DECOMPRESS
-						       | GRUB_FILE_TYPE_VERIFY_IN_PLACE);
-      if (!initrd_ctx->components[i].file)
-	{
-	  /*
-	   * Same leaks as the insert_dir() failure path above: nfiles is
-	   * only incremented once file-open succeeds, so this iteration's
-	   * newc_name (if any) is not yet covered by grub_initrd_close()'s
-	   * cleanup loop; and root may hold directory nodes accumulated
-	   * across this or earlier newc: components.
-	   */
-	  grub_free (initrd_ctx->components[i].newc_name);
-	  free_dir (root);
-	  grub_initrd_close (initrd_ctx);
-	  return grub_errno;
-	}
-      initrd_ctx->nfiles++;
-      initrd_ctx->components[i].size
-	= grub_file_size (initrd_ctx->components[i].file);
-      if (grub_add (initrd_ctx->size, initrd_ctx->components[i].size,
-		    &initrd_ctx->size))
+      component->file = grub_file_open (fname, GRUB_FILE_TYPE_LINUX_INITRD
+					     | GRUB_FILE_TYPE_NO_DECOMPRESS
+					     | GRUB_FILE_TYPE_VERIFY_IN_PLACE);
+      if (!component->file)
+	goto fail;
+
+      component->size = grub_file_size (component->file);
+      if (component->size > GRUB_SSIZE_MAX
+	  || (component->newc_name && component->size > GRUB_UINT_MAX)
+	  || grub_add (initrd_ctx->size, component->size, &initrd_ctx->size))
 	goto overflow;
     }
 
   if (newc)
     {
-      initrd_ctx->size = ALIGN_UP (initrd_ctx->size, 4);
-      if (grub_add (initrd_ctx->size,
-		    ALIGN_UP (sizeof (struct newc_head)
-			      + sizeof ("TRAILER!!!"), 4),
-		    &initrd_ctx->size))
+      if (ALIGN_UP_OVF (initrd_ctx->size, 4, &initrd_ctx->size)
+	  || grub_add (initrd_ctx->size,
+		       ALIGN_UP (sizeof (struct newc_head)
+				 + sizeof ("TRAILER!!!"), 4),
+		       &initrd_ctx->size))
 	goto overflow;
-      free_dir (root);
-      root = 0;
     }
-
+  free_dir (root);
   return GRUB_ERR_NONE;
 
  overflow:
+  grub_error (GRUB_ERR_OUT_OF_RANGE, N_("the initrd is too big"));
+ fail:
   free_dir (root);
-  grub_initrd_close (initrd_ctx);
-  return grub_error (GRUB_ERR_OUT_OF_RANGE, N_("overflow is detected"));
+  return grub_initrd_close (initrd_ctx);
 }
 
 grub_size_t
@@ -299,19 +276,30 @@ grub_get_initrd_size (struct grub_linux_initrd_context *initrd_ctx)
   return initrd_ctx->size;
 }
 
-void
+grub_err_t
 grub_initrd_close (struct grub_linux_initrd_context *initrd_ctx)
 {
+  struct grub_error_saved error;
   int i;
+
   if (!initrd_ctx->components)
-    return;
+    return grub_errno;
+
+  grub_error_save (&error);
   for (i = 0; i < initrd_ctx->nfiles; i++)
     {
       grub_free (initrd_ctx->components[i].newc_name);
-      grub_file_close (initrd_ctx->components[i].file);
+      grub_free (initrd_ctx->components[i].dirs);
+      if (initrd_ctx->components[i].file
+	  && grub_file_close (initrd_ctx->components[i].file) != GRUB_ERR_NONE
+	  && error.grub_errno == GRUB_ERR_NONE)
+	grub_error_save (&error);
+      grub_errno = GRUB_ERR_NONE;
     }
   grub_free (initrd_ctx->components);
-  initrd_ctx->components = 0;
+  initrd_ctx->components = NULL;
+  grub_error_load (&error);
+  return grub_errno;
 }
 
 grub_err_t
@@ -321,48 +309,42 @@ grub_initrd_load (struct grub_linux_initrd_context *initrd_ctx,
   grub_uint8_t *ptr = target;
   int i;
   int newc = 0;
-  struct dir *root = 0;
   grub_ssize_t cursize = 0;
   grub_err_t status;
 
   for (i = 0; i < initrd_ctx->nfiles; i++)
     {
+      const struct grub_linux_initrd_component *component = &initrd_ctx->components[i];
+
       grub_memset (ptr, 0, ALIGN_UP_OVERHEAD (cursize, 4));
       ptr += ALIGN_UP_OVERHEAD (cursize, 4);
 
-      if (initrd_ctx->components[i].newc_name)
+      if (component->newc_name)
 	{
-	  grub_size_t dir_size;
+	  grub_size_t j;
 
-	  if (insert_dir (initrd_ctx->components[i].newc_name, &root, ptr,
-			  &dir_size))
-	    {
-	      status = grub_errno;
-	      goto fail;
-	    }
-	  ptr += dir_size;
-	  ptr = make_header (ptr, initrd_ctx->components[i].newc_name,
-			     grub_strlen (initrd_ctx->components[i].newc_name) + 1,
-			     0100777,
-			     initrd_ctx->components[i].size);
+	  for (j = 0; j < component->ndirs; j++)
+	    ptr = make_header (ptr, component->newc_name,
+			       component->dirs[j] + 1, 040777, 0);
+	  ptr = make_header (ptr, component->newc_name,
+			     grub_strlen (component->newc_name) + 1,
+			     0100777, component->size);
 	  newc = 1;
 	}
       else if (newc)
 	{
 	  ptr = make_header (ptr, "TRAILER!!!", sizeof ("TRAILER!!!"),
 			     0, 0);
-	  free_dir (root);
-	  root = 0;
 	  newc = 0;
 	}
 
-      cursize = initrd_ctx->components[i].size;
-      if (grub_file_read (initrd_ctx->components[i].file, ptr, cursize)
+      cursize = component->size;
+      if (grub_file_read (component->file, ptr, cursize)
 	  != cursize)
 	{
 	  if (!grub_errno)
 	    grub_error (GRUB_ERR_FILE_READ_ERROR, N_("premature end of file %s"),
-			initrd_ctx->components[i].file->name);
+			component->file->name);
 	  status = grub_errno;
 	  goto fail;
 	}
@@ -374,12 +356,12 @@ grub_initrd_load (struct grub_linux_initrd_context *initrd_ctx,
        * path we are called from the Linux EFI stub, i.e. after the kernel has
        * been started.
        */
-      status = grub_verify_in_place (initrd_ctx->components[i].file, ptr, cursize);
+      status = grub_verify_in_place (component->file, ptr, cursize);
       if (status != GRUB_ERR_NONE)
 	{
 	  if (grub_errno == GRUB_ERR_NONE)
 	    grub_error (status, N_("in-place verification failed: %s"),
-			initrd_ctx->components[i].file->name);
+			component->file->name);
 	  goto fail;
 	}
 
@@ -391,8 +373,6 @@ grub_initrd_load (struct grub_linux_initrd_context *initrd_ctx,
       ptr += ALIGN_UP_OVERHEAD (cursize, 4);
       ptr = make_header (ptr, "TRAILER!!!", sizeof ("TRAILER!!!"), 0, 0);
     }
-  free_dir (root);
-  root = 0;
   return GRUB_ERR_NONE;
 
  fail:
@@ -406,8 +386,6 @@ grub_initrd_load (struct grub_linux_initrd_context *initrd_ctx,
    * stale once the load is abandoned.
    */
   grub_memset (target, 0, initrd_ctx->size);
-  free_dir (root);
-  root = 0;
   grub_initrd_close (initrd_ctx);
   return status;
 }

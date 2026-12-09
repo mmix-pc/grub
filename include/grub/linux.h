@@ -16,7 +16,8 @@ grub_initrd_init (int argc, char *argv[],
 grub_size_t
 grub_get_initrd_size (struct grub_linux_initrd_context *ctx);
 
-void
+/* Release the context, preserving the first pending or close error.  */
+grub_err_t
 grub_initrd_close (struct grub_linux_initrd_context *initrd_ctx);
 
 grub_err_t
