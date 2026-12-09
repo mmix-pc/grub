@@ -424,6 +424,7 @@ kernel = {
   videoinkernel = video/fb/fbutil.c;
   videoinkernel = video/fb/video_fb.c;
   videoinkernel = video/video.c;
+  videoinkernel = video/modespec.c;
 
   extra_dist = kern/i386/int.S;
   extra_dist = kern/i386/realmode.S;
@@ -2488,6 +2489,8 @@ module = {
 module = {
   name = video;
   common = video/video.c;
+  common = video/modespec.c;
+  common = video/modespec.h;
   enable = videomodules;
 };
 

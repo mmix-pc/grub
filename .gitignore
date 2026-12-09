@@ -327,6 +327,7 @@ widthspec.bin
 /uhci_test
 /util/bash-completion.d/grub*
 !/util/bash-completion.d/*.bash.in
+/video_modespec_unit_test
 /widthspec.h
 /xfs_test
 /xzcompress_test
