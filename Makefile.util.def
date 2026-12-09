@@ -1391,6 +1391,12 @@ script = {
 
 script = {
   testcase = nonnative;
+  name = functional_test_selection;
+  common = tests/functional_test_selection.in;
+};
+
+script = {
+  testcase = nonnative;
   name = grub_cmd_tr;
   common = tests/grub_cmd_tr.in;
 };

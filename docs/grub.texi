@@ -4981,7 +4981,12 @@ This module provides support functions (helper functions) for file systems.
 @node functional_test_module
 @section functional_test
 This module provides support for running the GRUB functional tests using
-commands @command{functional_test} and @command{all_functional_test}.
+commands @command{functional_test} and @command{all_functional_test}.  Use
+@command{functional_test} with no arguments to run all loaded tests, or supply
+test names to run only the corresponding loaded tests.  If any supplied name is
+unknown, no tests are run and the command reports an error.  Otherwise the
+command prints the overall test result; a failed test does not by itself cause
+the command to return an error.
 
 @node gcry_arcfour_module
 @section gcry_arcfour
@@ -9707,7 +9712,7 @@ GRUB shell may provide more information on parameters and usage.
 @item @command{fakebios} - Create BIOS-like structures for backward compatibility with existing OS.
 @item @command{fix_video} - Fix video problem.
 @item @command{fpswa} - Display FPSWA version.
-@item @command{functional_test} - Run all loaded functional tests.
+@item @command{functional_test} - Run selected loaded functional tests, or all loaded tests if no names are given.
 @item @command{gdbstub_break} - Break into GDB
 @item @command{gdbstub} -  Start GDB stub on given port
 @item @command{gdbstub_stop} - Stop GDB stub
