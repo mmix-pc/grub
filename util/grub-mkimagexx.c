@@ -859,20 +859,20 @@ SUFFIX (is_kept_reloc_section) (Elf_Shdr *s, const struct grub_install_image_tar
    again by a PE32 relocator when loaded.  */
 static void
 SUFFIX (relocate_addrs) (Elf_Ehdr *e, struct section_metadata *smd,
-			     char *pe_target, Elf_Addr tramp_off, Elf_Addr got_off,
+			     char *pe_target, struct grub_mkimage_layout *layout,
 			     const struct grub_install_image_target_desc *image_target)
 {
   Elf_Half i;
   Elf_Shdr *s;
 #ifdef MKIMAGE_ELF64
-  struct grub_ia64_trampoline *tr = (void *) (pe_target + tramp_off);
-  grub_uint64_t *gpptr = (void *) (pe_target + got_off);
-  unsigned unmatched_adr_got_page = 0;
+  struct grub_ia64_trampoline *tr = (void *) (pe_target + layout->tramp_off);
+  grub_uint64_t *got = (void *) (pe_target + layout->got_off);
+  grub_uint64_t *gpptr = got;
   struct grub_loongarch64_stack stack;
   grub_loongarch64_stack_init (&stack);
 #define MASK19 ((1 << 19) - 1)
 #else
-  grub_uint32_t *tr = (void *) (pe_target + tramp_off);
+  grub_uint32_t *tr = (void *) (pe_target + layout->tramp_off);
 #endif
 
   for (i = 0, s = smd->sections;
@@ -1137,12 +1137,14 @@ SUFFIX (relocate_addrs) (Elf_Ehdr *e, struct section_metadata *smd,
 		       break;
 		     }
 		   case R_AARCH64_ADD_ABS_LO12_NC:
-		     grub_arm64_set_abs_lo12 ((grub_uint32_t *) target,
-					      sym_addr);
-		     break;
+		   case R_AARCH64_LDST8_ABS_LO12_NC:
+		   case R_AARCH64_LDST16_ABS_LO12_NC:
+		   case R_AARCH64_LDST32_ABS_LO12_NC:
 		   case R_AARCH64_LDST64_ABS_LO12_NC:
-		     grub_arm64_set_abs_lo12_ldst64 ((grub_uint32_t *) target,
-						     sym_addr);
+		   case R_AARCH64_LDST128_ABS_LO12_NC:
+		     if (!grub_arm64_set_abs_lo12 ((grub_uint32_t *) target,
+						  sym_addr, ELF_R_TYPE (info)))
+		       grub_util_error ("unaligned relocation target");
 		     break;
 		   case R_AARCH64_JUMP26:
 		   case R_AARCH64_CALL26:
@@ -1157,46 +1159,31 @@ SUFFIX (relocate_addrs) (Elf_Ehdr *e, struct section_metadata *smd,
 		     }
 		     break;
 		   case R_AARCH64_ADR_GOT_PAGE:
-		     {
-		       Elf64_Rela *rel2;
-		       grub_int64_t gpoffset = (((char *) gpptr - (char *) pe_target + image_target->vaddr_offset) & ~0xfffULL)
-			 - ((offset + target_section_addr + image_target->vaddr_offset) & ~0xfffULL);
-		       unsigned k;
-		       *gpptr = grub_host_to_target64 (sym_addr);
-		       unmatched_adr_got_page++;
-		       if (!grub_arm64_check_hi21_signed (gpoffset))
-			 grub_util_error ("HI21 out of range");
-		       grub_arm64_set_hi21((grub_uint32_t *)target,
-					   gpoffset);
-		       for (k = 0, rel2 = (Elf_Rela *) ((char *) r + r_size);
-			    k < num_rs;
-			    k++, rel2 = (Elf_Rela *) ((char *) rel2 + r_size))
-			 if (ELF_R_SYM (rel2->r_info)
-			     == ELF_R_SYM (r->r_info)
-			     && r->r_addend == rel2->r_addend
-			     && ELF_R_TYPE (rel2->r_info) == R_AARCH64_LD64_GOT_LO12_NC)
-			   {
-			     grub_arm64_set_abs_lo12_ldst64 ((grub_uint32_t *) SUFFIX (get_target_address) (e, target_section,
-													    grub_target_to_host (rel2->r_offset), image_target),
-							     ((char *) gpptr - (char *) pe_target + image_target->vaddr_offset));
-			     break;
-			   }
-		       if (k >= num_rs)
-			 grub_util_error ("ADR_GOT_PAGE without matching LD64_GOT_LO12_NC");
-		       gpptr++;
-	             }
-		     break;
 		   case R_AARCH64_LD64_GOT_LO12_NC:
-		     if (unmatched_adr_got_page == 0)
-		       grub_util_error ("LD64_GOT_LO12_NC without matching ADR_GOT_PAGE");
-		     unmatched_adr_got_page--;
+		     {
+		       grub_uint64_t *gp = grub_arm64_get_got_entry (got, &gpptr, sym_addr);
+		       Elf_Addr gp_addr = (char *) gp - pe_target + image_target->vaddr_offset;
+
+		       if (ELF_R_TYPE (info) == R_AARCH64_ADR_GOT_PAGE)
+			 {
+			   grub_int64_t gpoffset = (gp_addr & ~0xfffULL)
+			     - ((offset + target_section_addr + image_target->vaddr_offset) & ~0xfffULL);
+
+			   if (!grub_arm64_check_hi21_signed (gpoffset))
+			     grub_util_error ("HI21 out of range");
+			   grub_arm64_set_hi21 ((grub_uint32_t *) target, gpoffset);
+			 }
+		       else if (!grub_arm64_set_abs_lo12 ((grub_uint32_t *) target, gp_addr,
+						      R_AARCH64_LD64_GOT_LO12_NC))
+			 grub_util_error ("unaligned GOT entry");
+		     }
 		     break;
 		   case R_AARCH64_ADR_PREL_PG_HI21:
 		     {
 		       sym_addr &= ~0xfffULL;
 		       sym_addr -= (offset + target_section_addr + image_target->vaddr_offset) & ~0xfffULL;
 		       if (!grub_arm64_check_hi21_signed (sym_addr))
-			 grub_util_error ("%s", "CALL26 Relocation out of range");
+			 grub_util_error ("HI21 out of range");
 
 		       grub_arm64_set_hi21((grub_uint32_t *)target,
 					   sym_addr);
@@ -1575,6 +1562,11 @@ SUFFIX (relocate_addrs) (Elf_Ehdr *e, struct section_metadata *smd,
 	     }
 	  }
       }
+#ifdef MKIMAGE_ELF64
+  /* Only populated GOT entries contain addresses requiring PE fixups.  */
+  if (image_target->elf_target == EM_AARCH64)
+    layout->got_size = (char *) gpptr - (char *) got;
+#endif
 }
 
 /* Add a PE32's fixup entry for a relocation. Return the resulting address
@@ -1807,7 +1799,11 @@ translate_relocation_pe (struct translate_context *ctx,
 	     for fixup entries.
 	  */
 	case R_AARCH64_ADD_ABS_LO12_NC:
+	case R_AARCH64_LDST8_ABS_LO12_NC:
+	case R_AARCH64_LDST16_ABS_LO12_NC:
+	case R_AARCH64_LDST32_ABS_LO12_NC:
 	case R_AARCH64_LDST64_ABS_LO12_NC:
+	case R_AARCH64_LDST128_ABS_LO12_NC:
 	  break;
 
 	  /* GOT is relocated separately.  */
@@ -2644,8 +2640,7 @@ SUFFIX (grub_mkimage_load_image) (const char *kernel_path,
 	grub_util_error ("start symbol is not defined");
 
       /* Resolve addrs in the virtual address space.  */
-      SUFFIX (relocate_addrs) (e, &smd, out_img, layout->tramp_off,
-				   layout->got_off, image_target);
+      SUFFIX (relocate_addrs) (e, &smd, out_img, layout, image_target);
 
       make_reloc_section (e, layout, &smd, image_target);
       if (image_target->id != IMAGE_EFI)

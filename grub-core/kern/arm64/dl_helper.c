@@ -57,9 +57,8 @@ grub_arm64_set_xxxx26_offset (grub_uint32_t *place, grub_int64_t offset)
 int
 grub_arm64_check_hi21_signed (grub_int64_t offset)
 {
-  if (offset != (grub_int64_t)(grub_int32_t)offset)
-    return 0;
-  return 1;
+  /* ADRP encodes a signed 21-bit displacement in 4 KiB pages.  */
+  return offset >= -0x100000000LL && offset < 0x100000000LL;
 }
 
 void
@@ -76,22 +75,63 @@ grub_arm64_set_hi21 (grub_uint32_t *place, grub_int64_t offset)
   *place |= grub_cpu_to_le32 (val) & ~insmask;
 }
 
-void
-grub_arm64_set_abs_lo12 (grub_uint32_t *place, grub_int64_t target)
+/* These relocations encode only the offset within a 4 KiB page.  */
+bool
+grub_arm64_set_abs_lo12 (grub_uint32_t *place, grub_uint64_t target,
+			unsigned int type)
 {
   const grub_uint32_t insmask = grub_cpu_to_le32_compile_time (0xffc003ff);
+  unsigned int shift;
+  grub_uint32_t imm;
 
-  *place &= insmask;
-  *place |= grub_cpu_to_le32 (target << 10) & ~insmask;
+  switch (type)
+    {
+    case R_AARCH64_ADD_ABS_LO12_NC:
+    case R_AARCH64_LDST8_ABS_LO12_NC:
+      shift = 0;
+      break;
+    case R_AARCH64_LDST16_ABS_LO12_NC:
+      shift = 1;
+      break;
+    case R_AARCH64_LDST32_ABS_LO12_NC:
+      shift = 2;
+      break;
+    case R_AARCH64_LDST64_ABS_LO12_NC:
+    case R_AARCH64_LD64_GOT_LO12_NC:
+      shift = 3;
+      break;
+    case R_AARCH64_LDST128_ABS_LO12_NC:
+      shift = 4;
+      break;
+    default:
+      return false;
+    }
+
+  if (target & ((1U << shift) - 1))
+    return false;
+
+  imm = (target & 0xfff) >> shift;
+  *place = (*place & insmask) | grub_cpu_to_le32 (imm << 10);
+  return true;
 }
 
-void
-grub_arm64_set_abs_lo12_ldst64 (grub_uint32_t *place, grub_int64_t target)
+/* The GOT contains resolved addresses.  Both relocations referring to an
+   address must use the same entry, regardless of their order or section.  The
+   sizing pass reserves space for at least one entry per reference.  */
+grub_uint64_t *
+grub_arm64_get_got_entry (grub_uint64_t *got, grub_uint64_t **end,
+			 grub_uint64_t value)
 {
-  const grub_uint32_t insmask = grub_cpu_to_le32_compile_time (0xfff803ff);
+  grub_uint64_t *entry;
 
-  *place &= insmask;
-  *place |= grub_cpu_to_le32 (target << 7) & ~insmask;
+  value = grub_cpu_to_le64 (value);
+  for (entry = got; entry < *end; entry++)
+    if (*entry == value)
+      return entry;
+
+  *entry = value;
+  *end = entry + 1;
+  return entry;
 }
 
 #pragma GCC diagnostic ignored "-Wcast-align"
@@ -118,14 +158,16 @@ grub_arm64_dl_get_tramp_got_size (const void *ehdr, grub_size_t *tramp,
 	for (rel = (Elf64_Rela *) ((char *) e + grub_le_to_cpu64 (s->sh_offset)),
 	       max = (const Elf64_Rela *) ((char *) rel + grub_le_to_cpu64 (s->sh_size));
 	     rel < max; rel = (const Elf64_Rela *) ((char *) rel + grub_le_to_cpu64 (s->sh_entsize)))
-	  switch (ELF64_R_TYPE (rel->r_info))
+	  switch (ELF64_R_TYPE (grub_le_to_cpu64 (rel->r_info)))
 	    {
 	    case R_AARCH64_CALL26:
 	    case R_AARCH64_JUMP26:
 	      *tramp += sizeof (struct grub_arm64_trampoline);
 	      break;
 	    case R_AARCH64_ADR_GOT_PAGE:
-	      *got += 8;
+	    case R_AARCH64_LD64_GOT_LO12_NC:
+	      /* Each reference may require a new entry.  */
+	      *got += sizeof (grub_uint64_t);
 	      break;
 	    }
       }

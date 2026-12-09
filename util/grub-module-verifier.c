@@ -115,7 +115,11 @@ struct grub_module_verifier_arch archs[] = {
     }, (int[]){
       R_AARCH64_ADR_PREL_PG_HI21,
       R_AARCH64_ADD_ABS_LO12_NC,
+      R_AARCH64_LDST8_ABS_LO12_NC,
+      R_AARCH64_LDST16_ABS_LO12_NC,
+      R_AARCH64_LDST32_ABS_LO12_NC,
       R_AARCH64_LDST64_ABS_LO12_NC,
+      R_AARCH64_LDST128_ABS_LO12_NC,
       R_AARCH64_PREL32,
       -1
     } },
