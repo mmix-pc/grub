@@ -7,6 +7,8 @@
 #include <grub/safemath.h>
 #include <grub/verify.h>
 
+grub_dl_t grub_linux_module;
+
 struct newc_head
 {
   char magic[6];

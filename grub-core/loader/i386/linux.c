@@ -63,8 +63,6 @@ GRUB_MOD_LICENSE ("GPLv3+");
 #define ACCEPTS_PURE_TEXT 1
 #endif
 
-static grub_dl_t my_mod;
-
 static grub_size_t linux_mem_size;
 static int loaded;
 static void *prot_mode_mem;
@@ -667,10 +665,11 @@ grub_linux_boot (void)
 static grub_err_t
 grub_linux_unload (void)
 {
-  grub_dl_unref (my_mod);
   loaded = 0;
   grub_free (linux_cmdline);
   linux_cmdline = 0;
+  free_pages ();
+  grub_dl_unref (grub_linux_module);
   return GRUB_ERR_NONE;
 }
 
@@ -686,9 +685,10 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   int i;
   grub_size_t align, min_align;
   int relocatable;
+  bool preparing = false;
   grub_uint64_t preferred_address = GRUB_LINUX_BZIMAGE_ADDR;
 
-  grub_dl_ref (my_mod);
+  grub_dl_ref (grub_linux_module);
 
   if (argc == 0)
     {
@@ -742,6 +742,10 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 		  );
       goto fail;
     }
+
+  /* Release the previous loader before modifying its state.  */
+  grub_loader_unset ();
+  preparing = true;
 
   if (grub_le_to_cpu16 (lh.version) >= 0x0206)
     maximal_cmdline_size = grub_le_to_cpu32 (lh.cmdline_size) + 1;
@@ -1043,11 +1047,15 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
     grub_error (GRUB_ERR_BAD_OS, N_("premature end of file %s"),
 		argv[0]);
 
+  grub_file_close (file);
+  file = NULL;
+
   if (grub_errno == GRUB_ERR_NONE)
     {
       grub_loader_set (grub_linux_boot, grub_linux_unload,
 		       0 /* set noreturn=0 in order to avoid grub_console_fini() */);
       loaded = 1;
+      return GRUB_ERR_NONE;
     }
 
  fail:
@@ -1055,11 +1063,13 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   if (file)
     grub_file_close (file);
 
-  if (grub_errno != GRUB_ERR_NONE)
+  if (preparing)
     {
-      grub_dl_unref (my_mod);
-      loaded = 0;
+      grub_free (linux_cmdline);
+      linux_cmdline = NULL;
+      free_pages ();
     }
+  grub_dl_unref (grub_linux_module);
 
   return grub_errno;
 }
@@ -1177,7 +1187,7 @@ GRUB_MOD_INIT(linux)
 				     0, N_("Load Linux."));
   cmd_initrd = grub_register_command ("initrd", grub_cmd_initrd,
 				      0, N_("Load initrd."));
-  my_mod = mod;
+  grub_linux_module = mod;
 }
 
 GRUB_MOD_FINI(linux)
