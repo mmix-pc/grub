@@ -1859,8 +1859,8 @@ words.  It can be used to treat metacharacters as part of a word, to prevent
 reserved words from being recognised as such, and to prevent variable
 expansion.
 
-There are three quoting mechanisms: the escape character, single quotes, and
-double quotes.
+There are four quoting mechanisms: the escape character, single quotes, double
+quotes, and dollar-single quotes.
 
 A non-quoted backslash (\) is the @dfn{escape character}.  It preserves the
 literal value of the next character that follows, with the exception of
@@ -1880,6 +1880,47 @@ removed from the input stream and effectively ignored@footnote{Currently a
 backslash-newline pair within a variable name is not handled properly, so
 use this feature with some care.}).  A double quote may be quoted within
 double quotes by preceding it with a backslash.
+
+Dollar-single quotes (@samp{$'...'}) are like single quotes, except that
+backslash escapes are interpreted.  For example, @samp{$'a\tb'} contains a tab
+between @samp{a} and @samp{b}.  The following escapes are supported:
+
+@table @samp
+@item \\
+Backslash.
+@item \'
+Single quote.
+@item \"
+Double quote.
+@item \a
+Alert.
+@item \b
+Backspace.
+@item \e
+@itemx \E
+Escape.
+@item \f
+Form feed.
+@item \n
+Newline.
+@item \r
+Carriage return.
+@item \t
+Horizontal tab.
+@item \v
+Vertical tab.
+@item \nnn
+A byte specified by one to three octal digits.
+@item \xHH
+A byte specified by one or two hexadecimal digits.
+@item \cX
+The ASCII control character corresponding to @samp{X}, where @samp{X} is an
+ASCII letter, a character from @samp{@@} through @samp{_}, or @samp{?}.  Use
+@samp{\c\\} for control-backslash.
+@end table
+
+Escapes that yield a zero byte, octal values greater than 255, and unrecognized
+escapes are errors.  The resulting text is treated as single-quoted text.
 
 @heading Variable expansion
 

@@ -94,21 +94,8 @@ read_config_file_getline (char **line, int cont __attribute__ ((unused)),
 {
   grub_file_t file = data;
 
-  while (1)
-    {
-      char *buf;
-
-      *line = buf = grub_file_getline (file);
-      if (! buf)
-	return grub_errno;
-
-      if (buf[0] == '#')
-	grub_free (*line);
-      else
-	break;
-    }
-
-  return GRUB_ERR_NONE;
+  *line = grub_file_getline (file);
+  return *line ? GRUB_ERR_NONE : grub_errno;
 }
 
 static grub_menu_t

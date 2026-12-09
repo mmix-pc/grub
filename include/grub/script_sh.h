@@ -181,10 +181,10 @@ struct grub_lexer_param
   char *recording;
 
   /* index in the RECORDING.  */
-  int recordpos;
+  grub_size_t recordpos;
 
   /* Size of RECORDING.  */
-  int recordlen;
+  grub_size_t recordlen;
 
   /* End of file reached.  */
   int eof;
@@ -195,8 +195,8 @@ struct grub_lexer_param
 
   /* Part of a multi-part token.  */
   char *text;
-  unsigned used;
-  unsigned size;
+  grub_size_t length;
+  grub_size_t size;
 
   /* Type of text.  */
   grub_script_arg_type_t type;
@@ -337,8 +337,8 @@ struct grub_lexer_param *grub_script_lexer_init (struct grub_parser_param *parse
 void grub_script_lexer_fini (struct grub_lexer_param *);
 void grub_script_lexer_ref (struct grub_lexer_param *);
 void grub_script_lexer_deref (struct grub_lexer_param *);
-unsigned grub_script_lexer_record_start (struct grub_parser_param *);
-char *grub_script_lexer_record_stop (struct grub_parser_param *, unsigned);
+grub_size_t grub_script_lexer_record_start (struct grub_parser_param *);
+char *grub_script_lexer_record_stop (struct grub_parser_param *, grub_size_t);
 int  grub_script_lexer_yywrap (struct grub_parser_param *, const char *input);
 void grub_script_lexer_record (struct grub_parser_param *, char *);
 

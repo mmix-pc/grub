@@ -181,3 +181,38 @@ echo x\\\\
 echo x\\\\y
 
 
+
+# Dollar-single quotes.
+echo a $'' b
+echo a$'b c'd
+echo $'two  spaces'
+echo $'\'"\\'
+echo $'\101\x42\x4a\x4B'
+echo $'\x41''2'
+echo $'\x413'
+echo $'one\ntwo'
+echo $'one
+two'
+foo=bar
+echo "$foo"$' $foo ${foo} * ? [a] ; #'
+foo=$'a\tb'
+if test "$foo" = $'a\011b'; then echo equal; else echo different; fi
+if test $'\a\b\e\f\n\r\t\v' = $'\007\010\033\014\012\015\011\013'; then
+  echo equal
+else
+  echo different
+fi
+if test $'\cA\cz\c?\c\\' = $'\001\032\177\034'; then
+  echo equal
+else
+  echo different
+fi
+if test $'\377' = $'\xff'; then echo equal; else echo different; fi
+# Dollar-single quoted arguments.
+echo $'one\ntwo'
+echo a$'\''b
+echo $'\x41\101'
+echo a$''b
+echo $'${foo}'
+echo $'one
+#two'

@@ -40,7 +40,7 @@
   struct grub_script_arg *arg;
   char *string;
   struct {
-    unsigned offset;
+    grub_size_t offset;
     struct grub_script_mem *memory;
     struct grub_script *scripts;
   };

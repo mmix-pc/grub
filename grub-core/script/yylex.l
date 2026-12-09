@@ -23,6 +23,7 @@
 #include <grub/mm.h>
 #include <grub/script_sh.h>
 #include <grub/i18n.h>
+#include <grub/safemath.h>
 #include "grub_script.tab.h"
 
 #pragma GCC diagnostic ignored "-Wunused-parameter"
@@ -44,15 +45,18 @@
     grub_fatal (_("fatal error: %s\n"), _(msg));\
   } while (0)
 
-#define COPY(str, hint)                         \
+#define COPY(str, len)                          \
   do {                                          \
-    copy_string (yyextra, str, hint);           \
+    if (!append_string (yyextra, str, len))      \
+      return GRUB_PARSER_TOKEN_BAD;              \
   } while (0)
 
 
 #define RECORD                                  \
   do {                                          \
     grub_script_lexer_record (yyextra, yytext); \
+    if (yyextra->err)                           \
+      return GRUB_PARSER_TOKEN_BAD;              \
   } while (0)
 
 #define ARG(t)                        \
@@ -66,10 +70,11 @@
 
 /* forward declarations */
 static int grub_lexer_unput (const char *input, yyscan_t yyscanner);
-static int grub_lexer_resplit (const char *input, yyscan_t yyscanner);
+static void grub_lexer_resplit (const char *input, int length, yyscan_t yyscanner);
 
-static void  copy_string (struct grub_parser_param *, const char *,
-                          unsigned hint);
+static bool append_string (struct grub_parser_param *, const char *,
+                           grub_size_t);
+static bool append_byte (struct grub_parser_param *, unsigned long);
 
 %}
 
@@ -101,7 +106,7 @@ typedef size_t yy_size_t;
 %option meta-ecs
 
 %option warn
-%option array
+%option pointer
 %option stack
 %option reentrant
 %option bison-bridge
@@ -129,21 +134,24 @@ NAME            [[:alpha:]_][[:alnum:]_]*
 
 ESC             \\(.|\n)
 SQCHR           [^\']
+DSQCHR          {ESC}|[^\\\']
 DQCHR           {ESC}|[^\\\"]
 DQSTR           \"{DQCHR}*\"
 I18NSTR         \$\"{DQCHR}*\"
 SQSTR           \'{SQCHR}*\'
+DSQSTR          \$\'{DSQCHR}*\'
 SPECIAL         \?|\#|\*|\@
 VARIABLE        ${NAME}|$\{{NAME}\}|${DIGITS}|$\{{DIGITS}\}|${SPECIAL}|$\{{SPECIAL}\}
-WORD            ({CHAR}|{DQSTR}|{SQSTR}|{ESC}|{VARIABLE}|{I18NSTR})+
+WORD            ({CHAR}|{DQSTR}|{SQSTR}|{ESC}|{VARIABLE}|{I18NSTR}|{DSQSTR})+
 
-MULTILINE       {WORD}?((\"{DQCHR}*)|(\$\"{DQCHR}*)|(\'{SQCHR}*))
+MULTILINE       {WORD}?((\"{DQCHR}*)|(\$\"{DQCHR}*)|(\'{SQCHR}*)|(\$\'{DSQCHR}*))
 POS_MULTILINE   {WORD}?\\\n
 
 %x              SPLIT
 %x              DQUOTE
 %x              I18NQUOTE
 %x              SQUOTE
+%x              DSQUOTE
 %x              VAR
 
 %%
@@ -198,13 +206,7 @@ POS_MULTILINE   {WORD}?\\\n
 		  else
 		    {
 		      RECORD;
-		      yypush_buffer_state (YY_CURRENT_BUFFER, yyscanner);
-		      if (grub_lexer_resplit (yytext, yyscanner))
-			{
-			  yypop_buffer_state (yyscanner);
-			  return GRUB_PARSER_TOKEN_WORD;
-			}
-		      yyextra->lexerstate->resplit = 1;
+		      grub_lexer_resplit (yytext, yyleng, yyscanner);
 		    }
 		}
 
@@ -212,13 +214,7 @@ POS_MULTILINE   {WORD}?\\\n
 {NAME}          { RECORD; return GRUB_PARSER_TOKEN_NAME; }
 {WORD}          {
                   RECORD;
-		  yypush_buffer_state (YY_CURRENT_BUFFER, yyscanner);
-		  if (grub_lexer_resplit (yytext, yyscanner))
-		    {
-		      yypop_buffer_state (yyscanner);
-		      return GRUB_PARSER_TOKEN_WORD;
-		    }
-		  yyextra->lexerstate->resplit = 1;
+		  grub_lexer_resplit (yytext, yyleng, yyscanner);
                 }
 .               {
                   grub_script_yyerror (yyextra, yytext);
@@ -236,6 +232,10 @@ POS_MULTILINE   {WORD}?\\\n
                 }
   \'            {
                   yy_push_state (SQUOTE, yyscanner);
+                  ARG (GRUB_SCRIPT_ARG_TYPE_TEXT);
+                }
+  "\$\'"        {
+                  yy_push_state (DSQUOTE, yyscanner);
                   ARG (GRUB_SCRIPT_ARG_TYPE_TEXT);
                 }
   "\$\""        {
@@ -271,7 +271,6 @@ POS_MULTILINE   {WORD}?\\\n
   \{{SPECIAL}\} |
   \{{DIGITS}\}  |
   \{{NAME}\}    {
-                  yytext[yyleng - 1] = '\0';
                   COPY (yytext + 1, yyleng - 2);
                   yy_pop_state (yyscanner);
                   if (YY_START == SPLIT)
@@ -288,6 +287,45 @@ POS_MULTILINE   {WORD}?\\\n
                   ARG (GRUB_SCRIPT_ARG_TYPE_SQSTR);
                 }
   [^\']+        { COPY (yytext, yyleng); }
+}
+
+<DSQUOTE>{
+  \'            {
+                  yy_pop_state (yyscanner);
+                  ARG (GRUB_SCRIPT_ARG_TYPE_SQSTR);
+                }
+  \\[\'\"\\]    { COPY (yytext + 1, 1); }
+  \\a           { COPY ("\a", 1); }
+  \\b           { COPY ("\b", 1); }
+  \\[eE]        { COPY ("\033", 1); }
+  \\f           { COPY ("\f", 1); }
+  \\n           { COPY ("\n", 1); }
+  \\r           { COPY ("\r", 1); }
+  \\t           { COPY ("\t", 1); }
+  \\v           { COPY ("\v", 1); }
+  \\[0-7]{1,3}   {
+                  if (!append_byte (yyextra, grub_strtoul (yytext + 1, 0, 8)))
+                    return GRUB_PARSER_TOKEN_BAD;
+                }
+  \\x[0-9a-fA-F]{1,2} {
+                  if (!append_byte (yyextra, grub_strtoul (yytext + 2, 0, 16)))
+                    return GRUB_PARSER_TOKEN_BAD;
+                }
+  \\c\\\\       |
+  \\c[^\n\\\']   {
+                  int c = grub_toupper (yytext[2]);
+                  int value = (c == '?' ? 0x7f :
+                               (c >= '@' && c <= '_' ? c - '@' : 0));
+
+                  if (!append_byte (yyextra, value))
+                    return GRUB_PARSER_TOKEN_BAD;
+                }
+  \\            |
+  \\(.|\n)      {
+                  grub_script_yyerror (yyextra, N_("invalid escape sequence"));
+                  return GRUB_PARSER_TOKEN_BAD;
+                }
+  [^\\\']+      { COPY (yytext, yyleng); }
 }
 
 <DQUOTE>{
@@ -330,50 +368,79 @@ POS_MULTILINE   {WORD}?\\\n
 int
 yywrap (yyscan_t yyscanner)
 {
+  struct yyguts_t *yyg = (struct yyguts_t *) yyscanner;
+  YY_BUFFER_STATE buffer = YY_CURRENT_BUFFER_LVALUE;
+
   if (yyget_extra (yyscanner)->lexerstate->resplit)
     return 1;
+  if (grub_script_lexer_yywrap (yyget_extra (yyscanner), 0))
+    return 1;
 
-  return grub_script_lexer_yywrap (yyget_extra (yyscanner), 0);
+  yy_delete_buffer (buffer, yyscanner);
+  return 0;
 }
 
-static void copy_string (struct grub_parser_param *parser, const char *str, unsigned hint)
+static bool
+append_string (struct grub_parser_param *parser, const char *str,
+	       grub_size_t len)
 {
-  grub_size_t size;
-  char *ptr;
-  unsigned len;
+  struct grub_lexer_param *lexer = parser->lexerstate;
+  grub_size_t end, required;
 
-  len = hint ? hint : grub_strlen (str);
-  if (parser->lexerstate->used + len >= parser->lexerstate->size)
+  if (grub_add (lexer->length, len, &end) || grub_add (end, 1, &required))
     {
-      size = len * 2;
-      if (size < parser->lexerstate->size * 2)
-        size = parser->lexerstate->size * 2;
-      ptr = grub_realloc (parser->lexerstate->text, size);
-      if (!ptr)
-        {
-          grub_script_yyerror (parser, 0);
-          return;
-        }
-
-      parser->lexerstate->text = ptr;
-      parser->lexerstate->size = size;
+      grub_script_yyerror (parser, N_("overflow is detected"));
+      return false;
     }
-  grub_strcpy (parser->lexerstate->text + parser->lexerstate->used - 1, str);
-  parser->lexerstate->used += len;
+
+  if (required > lexer->size)
+    {
+      grub_size_t size;
+      char *text;
+
+      if (grub_mul (lexer->size, 2, &size) || size < required)
+	size = required;
+      text = grub_realloc (lexer->text, size);
+      if (text == NULL)
+	{
+	  grub_script_yyerror (parser, 0);
+	  return false;
+	}
+      lexer->text = text;
+      lexer->size = size;
+    }
+
+  grub_memcpy (lexer->text + lexer->length, str, len);
+  lexer->text[end] = '\0';
+  lexer->length = end;
+  return true;
 }
 
-static int
-grub_lexer_resplit (const char *text, yyscan_t yyscanner)
+static bool
+append_byte (struct grub_parser_param *parser, unsigned long value)
 {
-  /* resplit text */
-  if (yy_scan_string (text, yyscanner))
+  unsigned char c = value;
+
+  if (value == 0 || value > 0xff)
     {
-      yyget_extra (yyscanner)->lexerstate->merge_start = 1;
-      yy_push_state (SPLIT, yyscanner);
-      return 0;
+      grub_script_yyerror (parser, N_("invalid byte escape"));
+      return false;
     }
-  grub_script_yyerror (yyget_extra (yyscanner), 0);
-  return 1;
+
+  return append_string (parser, (const char *) &c, 1);
+}
+
+static void
+grub_lexer_resplit (const char *text, int length, yyscan_t yyscanner)
+{
+  struct yyguts_t *yyg = (struct yyguts_t *) yyscanner;
+
+  /* Pushing the buffer restores the byte after the matched text.  */
+  yypush_buffer_state (YY_CURRENT_BUFFER_LVALUE, yyscanner);
+  yy_scan_bytes (text, length, yyscanner);
+  yyextra->lexerstate->merge_start = 1;
+  yyextra->lexerstate->resplit = 1;
+  yy_push_state (SPLIT, yyscanner);
 }
 
 static int

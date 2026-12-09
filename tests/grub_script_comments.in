@@ -26,3 +26,11 @@ echo "#"
 
 echo '\#'
 echo "\#"
+
+# A physical line beginning with a hash can be part of a quoted word.
+echo 'one
+#two
+three'
+echo "one
+#two
+three"

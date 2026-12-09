@@ -4,3 +4,18 @@ set -ex
 @builddir@/grub-script-check << EOF
 echo "\\\$"
 EOF
+
+@builddir@/grub-script-check <<'EOF'
+echo $'one\ntwo'
+echo a$'\''b
+echo $'\x41\101\cA'
+EOF
+
+for escape in '\0' '\x00' '\400' '\x' '\q' '\c@' '\c'; do
+    if @builddir@/grub-script-check <<EOF
+echo \$'$escape'
+EOF
+    then
+        exit 1
+    fi
+done
