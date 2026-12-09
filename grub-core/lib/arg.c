@@ -355,8 +355,8 @@ grub_arg_parse (grub_extcmd_t cmd, int argc, char **argv,
 
 	  opt = find_long (cmd->options, arg + 2, arglen);
 
-	  if (!option && argv[curarg + 1] && argv[curarg + 1][0] != '-'
-	      && opt && opt->type != ARG_TYPE_NONE)
+	  if (!option && opt && opt->type != ARG_TYPE_NONE
+	      && curarg + 1 < argc && argv[curarg + 1][0] != '-')
 	    option = argv[++curarg];
 
 	  if (!opt && (cmd->cmd->flags & GRUB_COMMAND_ACCEPT_DASH))
