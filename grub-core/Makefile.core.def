@@ -2286,6 +2286,11 @@ module = {
 };
 
 module = {
+  name = getline_test;
+  common = tests/getline_test.c;
+};
+
+module = {
   name = strtoull_test;
   common = tests/strtoull_test.c;
 };

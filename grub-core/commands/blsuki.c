@@ -210,6 +210,24 @@ blsuki_add_keyval (grub_blsuki_entry_t *entry, char *key, char *val)
   return GRUB_ERR_NONE;
 }
 
+static void
+blsuki_free_entry (grub_blsuki_entry_t *entry)
+{
+  int i;
+
+  for (i = 0; i < entry->nkeyvals; i++)
+    {
+      grub_free ((void *) entry->keyvals[i]->key);
+      grub_free (entry->keyvals[i]->val);
+      grub_free (entry->keyvals[i]);
+    }
+  grub_free (entry->keyvals);
+  grub_free (entry->filename);
+  grub_free (entry->dirname);
+  grub_free (entry->devid);
+  grub_free (entry);
+}
+
 /*
  * Find the value of the key named by keyname. If there are allowed to be
  * more than one, pass a pointer set to -1 to the last parameter the first
@@ -311,7 +329,7 @@ bls_parse_keyvals (grub_file_t f, grub_blsuki_entry_t *entry)
 
       line = grub_file_getline (f);
       if (line == NULL)
-	break;
+	return grub_errno;
 
       key = grub_strtok_r (line, " \t", &val);
       if (key == NULL)
@@ -608,21 +626,21 @@ blsuki_read_entry (const char *filename,
   entry->filename = grub_strndup (filename + path_len, filename_len);
   if (entry->filename == NULL)
     {
-      grub_free (entry);
+      blsuki_free_entry (entry);
       goto finish;
     }
 
   entry->dirname = grub_strdup (info->dirname);
   if (entry->dirname == NULL)
     {
-      grub_free (entry);
+      blsuki_free_entry (entry);
       goto finish;
     }
 
   entry->devid = grub_strdup (info->devid);
   if (entry->devid == NULL)
     {
-      grub_free (entry);
+      blsuki_free_entry (entry);
       goto finish;
     }
 
@@ -636,7 +654,7 @@ blsuki_read_entry (const char *filename,
   if (err == GRUB_ERR_NONE)
     blsuki_add_entry (entry);
   else
-    grub_free (entry);
+    blsuki_free_entry (entry);
 
  finish:
   if (f != NULL)
