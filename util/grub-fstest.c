@@ -213,7 +213,8 @@ cmd_cp (char *src, const char *dest)
       return;
     }
   read_file (src, cp_hook, &ctx);
-  fclose (ctx.ff);
+  if (fclose (ctx.ff) != 0)
+    grub_util_error (_("cannot write to `%s': %s"), dest, strerror (errno));
 }
 
 static int
@@ -235,6 +236,8 @@ static void
 cmd_cat (char *src)
 {
   read_file (src, cat_hook, 0);
+  if (fflush (stdout) != 0)
+    grub_util_error (_("cannot write to the stdout: %s"), strerror (errno));
 }
 
 static int

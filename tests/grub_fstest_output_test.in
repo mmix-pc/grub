@@ -1,0 +1,52 @@
+#!@BUILD_SHEBANG@
+# Copyright © 2026 coopi <coldsideofyourpillow@disroot.org>
+#
+# GRUB is free software: you can redistribute it and/or modify it under the
+# terms of the GNU General Public License as published by the Free Software
+# Foundation, either version 3 of the License, or (at your option) any later
+# version.
+#
+# GRUB is distributed in the hope that it will be useful, but WITHOUT ANY
+# WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
+# A PARTICULAR PURPOSE.  See the GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# GRUB.  If not, see <http://www.gnu.org/licenses/>.
+
+set -ex
+
+if [ ! -c /dev/full ]; then
+  echo "Skipping: /dev/full is not available."
+  exit 77
+fi
+
+if ! command -v tar >/dev/null 2>&1; then
+  echo "tar not installed; cannot test grub-fstest output."
+  exit 99
+fi
+
+LC_ALL=C
+export LC_ALL
+fstest="@builddir@/grub-fstest"
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXXXXXX") || exit 99
+trap 'rm -rf "$tmpdir"' EXIT
+
+printf '%s\n' 'test buffered output' > "$tmpdir/payload" || exit 99
+tar -cf "$tmpdir/image.tar" -C "$tmpdir" payload || exit 99
+
+"$fstest" "$tmpdir/image.tar" cp /payload "$tmpdir/copied"
+cmp "$tmpdir/payload" "$tmpdir/copied"
+"$fstest" "$tmpdir/image.tar" cat /payload > "$tmpdir/copied"
+cmp "$tmpdir/payload" "$tmpdir/copied"
+
+if "$fstest" "$tmpdir/image.tar" cp /payload /dev/full 2> "$tmpdir/error"; then
+  echo "cp succeeded despite a write error."
+  exit 1
+fi
+grep -q 'cannot write' "$tmpdir/error"
+
+if "$fstest" "$tmpdir/image.tar" cat /payload > /dev/full 2> "$tmpdir/error"; then
+  echo "cat succeeded despite a write error."
+  exit 1
+fi
+grep -q 'cannot write' "$tmpdir/error"

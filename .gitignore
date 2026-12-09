@@ -216,6 +216,7 @@ widthspec.bin
 /grub_cmd_tr
 /grub_fstest_init.c
 /grub_fstest_init.h
+/grub_fstest_output_test
 /grub_func_test
 /grub_mkconfig_bootnext_self_test
 /grub_mkconfig_bootnext_test
