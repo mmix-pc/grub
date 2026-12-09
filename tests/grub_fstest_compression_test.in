@@ -1,0 +1,70 @@
+#!@BUILD_SHEBANG@
+# Copyright © 2026 coopi <coldsideofyourpillow@disroot.org>
+#
+# GRUB is free software: you can redistribute it and/or modify it under the
+# terms of the GNU General Public License as published by the Free Software
+# Foundation, either version 3 of the License, or (at your option) any later
+# version.
+#
+# GRUB is distributed in the hope that it will be useful, but WITHOUT ANY
+# WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
+# A PARTICULAR PURPOSE.  See the GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along with
+# GRUB.  If not, see <http://www.gnu.org/licenses/>.
+
+set -ex
+
+if ! command -v tar >/dev/null 2>&1; then
+  echo "tar not installed; cannot test grub-fstest compression."
+  exit 99
+fi
+
+fstest="@builddir@/grub-fstest"
+fixtures="@srcdir@/tests/file_filter"
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXXXXXX") || exit 99
+trap 'rm -rf "$tmpdir"' EXIT
+
+tar -cf "$tmpdir/image.tar" -C "$fixtures" file file.gz file.xz file.lzop file.zstd
+
+check_contents ()
+{
+  input=$1
+  expected=$2
+  shift 2
+  "$fstest" "$@" "$tmpdir/image.tar" cat "/$input" > "$tmpdir/output"
+  cmp "$fixtures/$expected" "$tmpdir/output"
+}
+
+for suffix in gz xz lzop zstd; do
+  check_contents "file.$suffix" "file.$suffix"
+  check_contents "file.$suffix" file -u
+done
+check_contents file file
+check_contents file file -u
+
+for pair in gzip:gz xz:xz lzop:lzop zstd:zstd; do
+  filter=${pair%:*}
+  selected=${pair#*:}
+  for suffix in gz xz lzop zstd; do
+    if [ "$suffix" = "$selected" ]; then
+      check_contents "file.$suffix" file --compression-filter="$filter"
+    else
+      check_contents "file.$suffix" "file.$suffix" --compression-filter="$filter"
+    fi
+  done
+  check_contents file file --compression-filter="$filter"
+done
+
+# Filter selection takes precedence over -u, regardless of option order.
+check_contents file.xz file.xz -u --compression-filter=gzip
+check_contents file.xz file.xz --compression-filter=gzip --uncompress
+
+check_contents file.xz file --compression-filter=gzip --compression-filter=xz
+check_contents file.gz file.gz --compression-filter=gzip --compression-filter=xz
+
+if LC_ALL=C "$fstest" --compression-filter=invalid "$tmpdir/image.tar" cat /file.gz 2> "$tmpdir/error"; then
+  echo "grub-fstest accepted an unknown compression filter."
+  exit 1
+fi
+grep -q 'unknown compression filter' "$tmpdir/error"
