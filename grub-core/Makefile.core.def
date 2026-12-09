@@ -2291,6 +2291,13 @@ module = {
 };
 
 module = {
+  name = mmap_test;
+  common = tests/mmap_test.c;
+  enable = i386_pc;
+  enable = efi;
+};
+
+module = {
   name = setjmp_test;
   common = tests/setjmp_test.c;
 };

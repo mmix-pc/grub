@@ -38,16 +38,11 @@ grub_cmd_lsefimmap (grub_command_t cmd __attribute__ ((unused)),
   grub_efi_memory_descriptor_t *memory_map_end;
   grub_efi_memory_descriptor_t *desc;
   grub_efi_uintn_t desc_size;
+  grub_err_t err = GRUB_ERR_NONE;
 
-  map_size = 0;
-  if (grub_efi_get_memory_map (&map_size, NULL, NULL, &desc_size, 0) < 0)
-    return 0;
-
-  memory_map = grub_malloc (map_size);
+  memory_map = grub_efi_get_memory_map_alloc (&map_size, &desc_size);
   if (memory_map == NULL)
     return grub_errno;
-  if (grub_efi_get_memory_map (&map_size, memory_map, NULL, &desc_size, 0) <= 0)
-    goto fail;
 
   grub_printf
     ("Type      Physical start  - end             #Pages   "
@@ -77,6 +72,14 @@ grub_cmd_lsefimmap (grub_command_t cmd __attribute__ ((unused)),
 	  "PAL-code",
 	  "persist ",
 	};
+      if (!desc->num_pages)
+	continue;
+      if (!grub_efi_mmap_region_size (desc, &size))
+	{
+	  err = grub_error (GRUB_ERR_OUT_OF_RANGE, "invalid EFI memory region");
+	  break;
+	}
+
       if (desc->type < ARRAY_SIZE (types_str))
 	grub_printf ("%s ", types_str[desc->type]);
       else
@@ -85,10 +88,9 @@ grub_cmd_lsefimmap (grub_command_t cmd __attribute__ ((unused)),
       grub_printf (" %016" PRIxGRUB_UINT64_T "-%016" PRIxGRUB_UINT64_T
 		   " %08" PRIxGRUB_UINT64_T,
 		   desc->physical_start,
-		   desc->physical_start + (desc->num_pages << 12) - 1,
+		   desc->physical_start + size - 1,
 		   desc->num_pages);
 
-      size = desc->num_pages << 12;	/* 4 KiB page size */
       /*
        * Since size is a multiple of 4 KiB, no need to handle units
        * of just Bytes (which would use a mask of 0x3ff).
@@ -141,9 +143,8 @@ grub_cmd_lsefimmap (grub_command_t cmd __attribute__ ((unused)),
       grub_printf ("\n");
     }
 
- fail:
   grub_free (memory_map);
-  return 0;
+  return err;
 }
 
 static grub_command_t cmd;

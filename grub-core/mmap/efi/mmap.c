@@ -25,114 +25,143 @@
 #include <grub/mm.h>
 #include <grub/misc.h>
 
-#define NEXT_MEMORY_DESCRIPTOR(desc, size)      \
-  ((grub_efi_memory_descriptor_t *) ((char *) (desc) + (size)))
+static grub_memory_type_t
+grub_efi_mmap_type (grub_uint32_t type, int avoid_efi_boot_services)
+{
+  switch (type)
+    {
+    case GRUB_EFI_BOOT_SERVICES_CODE:
+      return avoid_efi_boot_services ? GRUB_MEMORY_CODE : GRUB_MEMORY_AVAILABLE;
+
+    case GRUB_EFI_RUNTIME_SERVICES_CODE:
+      return GRUB_MEMORY_CODE;
+
+    case GRUB_EFI_UNUSABLE_MEMORY:
+      return GRUB_MEMORY_BADRAM;
+
+    case GRUB_EFI_BOOT_SERVICES_DATA:
+      return avoid_efi_boot_services ? GRUB_MEMORY_RESERVED : GRUB_MEMORY_AVAILABLE;
+
+    case GRUB_EFI_LOADER_CODE:
+    case GRUB_EFI_LOADER_DATA:
+    case GRUB_EFI_CONVENTIONAL_MEMORY:
+      return GRUB_MEMORY_AVAILABLE;
+
+    case GRUB_EFI_ACPI_RECLAIM_MEMORY:
+      return GRUB_MEMORY_ACPI;
+
+    case GRUB_EFI_ACPI_MEMORY_NVS:
+      return GRUB_MEMORY_NVS;
+
+    case GRUB_EFI_PERSISTENT_MEMORY:
+      return GRUB_MEMORY_PERSISTENT;
+
+    default:
+      return GRUB_MEMORY_RESERVED;
+    }
+}
+
+grub_err_t
+grub_efi_mmap_normalize (const grub_efi_memory_descriptor_t *descs,
+                         grub_efi_uintn_t size, grub_efi_uintn_t desc_size,
+                         struct grub_efi_mmap_region *regions,
+                         grub_size_t capacity, grub_size_t *count)
+{
+  grub_size_t offset, i, n = 0, used = 0;
+
+  if (desc_size < sizeof (*descs) || size % desc_size != 0)
+    return GRUB_ERR_BAD_ARGUMENT;
+  if (size / desc_size > capacity)
+    return GRUB_ERR_OUT_OF_RANGE;
+
+  for (offset = 0; offset < size; offset += desc_size)
+    {
+      const grub_efi_memory_descriptor_t *desc =
+        (const void *) ((const char *) descs + offset);
+      struct grub_efi_mmap_region region;
+
+      if (!desc->num_pages)
+        continue;
+      if (!grub_efi_mmap_region_size (desc, &region.size))
+        return GRUB_ERR_OUT_OF_RANGE;
+      region.addr = desc->physical_start;
+      region.type = grub_efi_mmap_type (desc->type, 0);
+
+      /* EFI descriptors need not be in address order.  */
+      i = n++;
+      while (i && regions[i - 1].addr > region.addr)
+        {
+          regions[i] = regions[i - 1];
+          i--;
+        }
+      regions[i] = region;
+    }
+
+  for (i = 0; i < n; i++)
+    {
+      const struct grub_efi_mmap_region *region = &regions[i];
+
+      if (used)
+        {
+          struct grub_efi_mmap_region *last = &regions[used - 1];
+          grub_uint64_t end = last->addr + last->size;
+
+          if (region->addr < end)
+            return GRUB_ERR_BAD_OS;
+          if (region->addr == end && region->type == last->type)
+            {
+              last->size += region->size;
+              continue;
+            }
+        }
+      regions[used++] = *region;
+    }
+  *count = used;
+  return GRUB_ERR_NONE;
+}
 
 grub_err_t
 grub_efi_mmap_iterate (grub_memory_hook_t hook, void *hook_data,
 		       int avoid_efi_boot_services)
 {
-  grub_efi_uintn_t mmap_size = 0;
-  grub_efi_memory_descriptor_t *map_buf = 0;
-  grub_efi_uintn_t map_key = 0;
-  grub_efi_uintn_t desc_size = 0;
-  grub_efi_uint32_t desc_version = 0;
-  grub_efi_memory_descriptor_t *desc;
+  grub_efi_uintn_t mmap_size, desc_size, offset;
+  grub_efi_memory_descriptor_t *map_buf;
+  grub_err_t err = GRUB_ERR_NONE;
 
-  if (grub_efi_get_memory_map (&mmap_size, map_buf,
-			       &map_key, &desc_size,
-			       &desc_version) < 0)
+  map_buf = grub_efi_get_memory_map_alloc (&mmap_size, &desc_size);
+  if (!map_buf)
     return grub_errno;
 
-  map_buf = grub_malloc (mmap_size);
-  if (! map_buf)
-    return grub_errno;
-
-  if (grub_efi_get_memory_map (&mmap_size, map_buf,
-			       &map_key, &desc_size,
-			       &desc_version) <= 0)
+  for (offset = 0; offset < mmap_size; offset += desc_size)
     {
-      grub_free (map_buf);
-      return grub_errno;
-    }
+      const grub_efi_memory_descriptor_t *desc =
+	(const void *) ((const char *) map_buf + offset);
+      grub_memory_type_t type;
+      grub_uint64_t size;
 
-  for (desc = map_buf;
-       desc < NEXT_MEMORY_DESCRIPTOR (map_buf, mmap_size);
-       desc = NEXT_MEMORY_DESCRIPTOR (desc, desc_size))
-    {
+      if (!desc->num_pages)
+	continue;
+      if (!grub_efi_mmap_region_size (desc, &size))
+	{
+	  err = grub_error (GRUB_ERR_OUT_OF_RANGE, "invalid EFI memory region");
+	  break;
+	}
+
       grub_dprintf ("mmap", "EFI memory region 0x%llx-0x%llx: %d\n",
 		    (unsigned long long) desc->physical_start,
-		    (unsigned long long) desc->physical_start
-		    + desc->num_pages * 4096, desc->type);
-      switch (desc->type)
+		    (unsigned long long) (desc->physical_start + size),
+		    desc->type);
+      type = grub_efi_mmap_type (desc->type, avoid_efi_boot_services);
+
+      if (hook (desc->physical_start, size, type, hook_data))
 	{
-	case GRUB_EFI_BOOT_SERVICES_CODE:
-	  if (!avoid_efi_boot_services)
-	    {
-	      hook (desc->physical_start, desc->num_pages * 4096,
-		    GRUB_MEMORY_AVAILABLE, hook_data);
-	      break;
-	    }
-	  /* FALLTHROUGH */
-	case GRUB_EFI_RUNTIME_SERVICES_CODE:
-	  hook (desc->physical_start, desc->num_pages * 4096,
-		GRUB_MEMORY_CODE, hook_data);
-	  break;
-
-	case GRUB_EFI_UNUSABLE_MEMORY:
-	  hook (desc->physical_start, desc->num_pages * 4096,
-		GRUB_MEMORY_BADRAM, hook_data);
-	  break;
-
-	case GRUB_EFI_BOOT_SERVICES_DATA:
-	  if (!avoid_efi_boot_services)
-	    {
-	      hook (desc->physical_start, desc->num_pages * 4096,
-		    GRUB_MEMORY_AVAILABLE, hook_data);
-	      break;
-	    }
-	  /* FALLTHROUGH */
-	case GRUB_EFI_RESERVED_MEMORY_TYPE:
-	case GRUB_EFI_RUNTIME_SERVICES_DATA:
-	case GRUB_EFI_MEMORY_MAPPED_IO:
-	case GRUB_EFI_MEMORY_MAPPED_IO_PORT_SPACE:
-	case GRUB_EFI_PAL_CODE:
-	  hook (desc->physical_start, desc->num_pages * 4096,
-		GRUB_MEMORY_RESERVED, hook_data);
-	  break;
-
-	case GRUB_EFI_LOADER_CODE:
-	case GRUB_EFI_LOADER_DATA:
-	case GRUB_EFI_CONVENTIONAL_MEMORY:
-	  hook (desc->physical_start, desc->num_pages * 4096,
-		GRUB_MEMORY_AVAILABLE, hook_data);
-	  break;
-
-	case GRUB_EFI_ACPI_RECLAIM_MEMORY:
-	  hook (desc->physical_start, desc->num_pages * 4096,
-		GRUB_MEMORY_ACPI, hook_data);
-	  break;
-
-	case GRUB_EFI_ACPI_MEMORY_NVS:
-	  hook (desc->physical_start, desc->num_pages * 4096,
-		GRUB_MEMORY_NVS, hook_data);
-	  break;
-
-	case GRUB_EFI_PERSISTENT_MEMORY:
-	  hook (desc->physical_start, desc->num_pages * 4096,
-		GRUB_MEMORY_PERSISTENT, hook_data);
-	break;
-
-	default:
-	  grub_printf ("Unknown memory type %d, considering reserved\n",
-		       desc->type);
-	  hook (desc->physical_start, desc->num_pages * 4096,
-		GRUB_MEMORY_RESERVED, hook_data);
+	  err = grub_errno;
 	  break;
 	}
     }
 
-  return GRUB_ERR_NONE;
+  grub_free (map_buf);
+  return err;
 }
 
 grub_err_t

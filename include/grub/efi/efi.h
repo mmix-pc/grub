@@ -24,6 +24,7 @@
 #include <grub/dl.h>
 #include <grub/efi/api.h>
 #include <grub/efi/pe32.h>
+#include <grub/safemath.h>
 
 #define GRUB_LINUX_ARM_MAGIC_SIGNATURE 0x016f2818
 
@@ -69,6 +70,21 @@ EXPORT_FUNC(grub_efi_get_memory_map) (grub_efi_uintn_t *memory_map_size,
 				      grub_efi_uintn_t *map_key,
 				      grub_efi_uintn_t *descriptor_size,
 				      grub_efi_uint32_t *descriptor_version);
+grub_efi_memory_descriptor_t *
+EXPORT_FUNC(grub_efi_get_memory_map_alloc) (grub_efi_uintn_t *memory_map_size,
+					   grub_efi_uintn_t *descriptor_size);
+
+/* Check that both the length and the exclusive end are representable.  */
+static inline bool
+grub_efi_mmap_region_size (const grub_efi_memory_descriptor_t *desc,
+			   grub_uint64_t *size)
+{
+  grub_uint64_t end;
+
+  return !grub_mul (desc->num_pages, GRUB_EFI_PAGE_SIZE, size)
+    && !grub_add (desc->physical_start, *size, &end);
+}
+
 void grub_efi_memory_fini (void);
 grub_efi_loaded_image_t *EXPORT_FUNC(grub_efi_get_loaded_image) (grub_efi_handle_t image_handle);
 void EXPORT_FUNC(grub_efi_print_device_path) (grub_efi_device_path_t *dp);
@@ -79,6 +95,16 @@ grub_efi_device_path_t *
 EXPORT_FUNC(grub_efi_find_last_device_path) (const grub_efi_device_path_t *dp);
 grub_efi_device_path_t *
 EXPORT_FUNC(grub_efi_duplicate_device_path) (const grub_efi_device_path_t *dp);
+/* The hook must not allocate memory or call firmware services.  It is called
+   for every candidate final memory map, including retries.  */
+typedef grub_err_t (*grub_efi_memory_map_hook_t) (
+    const grub_efi_memory_descriptor_t *map, grub_efi_uintn_t size,
+    grub_efi_uintn_t desc_size, void *data);
+
+grub_err_t EXPORT_FUNC (grub_efi_finish_boot_services_with_hook) (
+    grub_efi_uintn_t *outbuf_size, void *outbuf, grub_efi_uintn_t *map_key,
+    grub_efi_uintn_t *efi_desc_size, grub_efi_uint32_t *efi_desc_version,
+    grub_efi_memory_map_hook_t hook, void *hook_data);
 grub_err_t EXPORT_FUNC (grub_efi_finish_boot_services) (grub_efi_uintn_t *outbuf_size, void *outbuf,
 							grub_efi_uintn_t *map_key,
 							grub_efi_uintn_t *efi_desc_size,

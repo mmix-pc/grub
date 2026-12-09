@@ -26,6 +26,7 @@
 #include <grub/command.h>
 #include <grub/dl.h>
 #include <grub/i18n.h>
+#include <grub/safemath.h>
 
 GRUB_MOD_LICENSE ("GPLv3+");
 
@@ -51,31 +52,49 @@ struct grub_mmap_scan
   int priority;
 };
 
-/* Context for grub_mmap_iterate.  */
 struct grub_mmap_iterate_ctx
 {
   struct grub_mmap_scan *scanline_events;
-  int i;
+  grub_size_t count, capacity;
+  grub_err_t err;
 };
 
-/* Helper for grub_mmap_iterate.  */
-static int
-count_hook (grub_uint64_t addr __attribute__ ((unused)),
-	    grub_uint64_t size __attribute__ ((unused)),
-	    grub_memory_type_t type __attribute__ ((unused)), void *data)
+static grub_err_t
+add_region (struct grub_mmap_iterate_ctx *ctx, grub_uint64_t start,
+	    grub_uint64_t end, grub_memory_type_t type, int priority)
 {
-  int *mmap_num = data;
+  if (ctx->count == ctx->capacity)
+    {
+      struct grub_mmap_scan *events;
+      grub_size_t capacity = 32, bytes;
 
-  (*mmap_num)++;
-  return 0;
+      if ((ctx->capacity && grub_mul (ctx->capacity, 2, &capacity))
+	  || grub_mul (capacity, sizeof (*events), &bytes))
+	return grub_error (GRUB_ERR_OUT_OF_RANGE, N_("memory map is too large"));
+      events = grub_realloc (ctx->scanline_events, bytes);
+      if (!events)
+	return grub_errno;
+      ctx->scanline_events = events;
+      ctx->capacity = capacity;
+    }
+
+  ctx->scanline_events[ctx->count++] = (struct grub_mmap_scan) {
+    .pos = start, .type = 0, .memtype = type, .priority = priority
+  };
+  ctx->scanline_events[ctx->count++] = (struct grub_mmap_scan) {
+    .pos = end, .type = 1, .memtype = type, .priority = priority
+  };
+  return GRUB_ERR_NONE;
 }
 
-/* Helper for grub_mmap_iterate.  */
 static int
 fill_hook (grub_uint64_t addr, grub_uint64_t size, grub_memory_type_t type,
 	   void *data)
 {
   struct grub_mmap_iterate_ctx *ctx = data;
+
+  if (ctx->err)
+    return 1;
 
   if (type == GRUB_MEMORY_HOLE)
     {
@@ -84,20 +103,8 @@ fill_hook (grub_uint64_t addr, grub_uint64_t size, grub_memory_type_t type,
       type = GRUB_MEMORY_RESERVED;
     }
 
-  ctx->scanline_events[ctx->i].pos = addr;
-  ctx->scanline_events[ctx->i].type = 0;
-  ctx->scanline_events[ctx->i].memtype = type;
-  ctx->scanline_events[ctx->i].priority = 0;
-
-  ctx->i++;
-
-  ctx->scanline_events[ctx->i].pos = addr + size;
-  ctx->scanline_events[ctx->i].type = 1;
-  ctx->scanline_events[ctx->i].memtype = type;
-  ctx->scanline_events[ctx->i].priority = 0;
-  ctx->i++;
-
-  return 0;
+  ctx->err = add_region (ctx, addr, addr + size, type, 0);
+  return ctx->err != GRUB_ERR_NONE;
 }
 
 struct mm_list
@@ -113,8 +120,11 @@ grub_mmap_iterate (grub_memory_hook_t hook, void *hook_data)
   /* This function resolves overlapping regions and sorts the memory map.
      It uses scanline (sweeping) algorithm.
   */
-  struct grub_mmap_iterate_ctx ctx;
-  int i, done;
+  struct grub_mmap_iterate_ctx ctx = { 0 };
+  const int priorities = current_priority;
+  grub_size_t i;
+  int done;
+  grub_err_t err = GRUB_ERR_NONE;
 
   struct grub_mmap_scan t;
 
@@ -125,56 +135,33 @@ grub_mmap_iterate (grub_memory_hook_t hook, void *hook_data)
   int curtype;
   /* How many regions of given type/priority overlap at current location? */
   /* Normally there shouldn't be more than one region per priority but be robust.  */
-  struct mm_list *present;
-  /* Number of mmap chunks. */
-  int mmap_num;
+  struct mm_list *present = NULL;
 
 #ifndef GRUB_MMAP_REGISTER_BY_FIRMWARE
   struct grub_mmap_region *cur;
 #endif
 
-  mmap_num = 0;
-
 #ifndef GRUB_MMAP_REGISTER_BY_FIRMWARE
   for (cur = grub_mmap_overlays; cur; cur = cur->next)
-    mmap_num++;
+    {
+      err = add_region (&ctx, cur->start, cur->end, cur->type, cur->priority);
+      if (err)
+	goto out;
+    }
 #endif
 
-  grub_machine_mmap_iterate (count_hook, &mmap_num);
+  err = grub_machine_mmap_iterate (fill_hook, &ctx);
+  if (ctx.err)
+    err = ctx.err;
+  if (err || ctx.count == 0)
+    goto out;
 
-  /* Initialize variables. */
-  ctx.scanline_events = (struct grub_mmap_scan *)
-    grub_calloc (mmap_num, sizeof (struct grub_mmap_scan) * 2);
-
-  present = grub_calloc (current_priority, sizeof (present[0]));
-
-  if (! ctx.scanline_events || !present)
+  present = grub_calloc (priorities, sizeof (*present));
+  if (!present)
     {
-      grub_free (ctx.scanline_events);
-      grub_free (present);
-      return grub_errno;
+      err = grub_errno;
+      goto out;
     }
-
-  ctx.i = 0;
-#ifndef GRUB_MMAP_REGISTER_BY_FIRMWARE
-  /* Register scanline events. */
-  for (cur = grub_mmap_overlays; cur; cur = cur->next)
-    {
-      ctx.scanline_events[ctx.i].pos = cur->start;
-      ctx.scanline_events[ctx.i].type = 0;
-      ctx.scanline_events[ctx.i].memtype = cur->type;
-      ctx.scanline_events[ctx.i].priority = cur->priority;
-      ctx.i++;
-
-      ctx.scanline_events[ctx.i].pos = cur->end;
-      ctx.scanline_events[ctx.i].type = 1;
-      ctx.scanline_events[ctx.i].memtype = cur->type;
-      ctx.scanline_events[ctx.i].priority = cur->priority;
-      ctx.i++;
-    }
-#endif /* ! GRUB_MMAP_REGISTER_BY_FIRMWARE */
-
-  grub_machine_mmap_iterate (fill_hook, &ctx);
 
   /* Primitive bubble sort. It has complexity O(n^2) but since we're
      unlikely to have more than 100 chunks it's probably one of the
@@ -183,7 +170,7 @@ grub_mmap_iterate (grub_memory_hook_t hook, void *hook_data)
   while (done)
     {
       done = 0;
-      for (i = 0; i < 2 * mmap_num - 1; i++)
+      for (i = 0; i + 1 < ctx.count; i++)
 	if (ctx.scanline_events[i + 1].pos < ctx.scanline_events[i].pos
 	    || (ctx.scanline_events[i + 1].pos == ctx.scanline_events[i].pos
 		&& ctx.scanline_events[i + 1].type == 0
@@ -198,7 +185,7 @@ grub_mmap_iterate (grub_memory_hook_t hook, void *hook_data)
 
   lastaddr = ctx.scanline_events[0].pos;
   lasttype = ctx.scanline_events[0].memtype;
-  for (i = 0; i < 2 * mmap_num; i++)
+  for (i = 0; i < ctx.count; i++)
     {
       /* Process event. */
       if (ctx.scanline_events[i].type)
@@ -244,9 +231,8 @@ grub_mmap_iterate (grub_memory_hook_t hook, void *hook_data)
 	      struct mm_list *n = grub_malloc (sizeof (*n));
 	      if (n == NULL)
 		{
-		  grub_free (ctx.scanline_events);
-		  grub_free (present);
-		  return grub_errno;
+		  err = grub_errno;
+		  goto out;
 		}
 
 	      n->val = ctx.scanline_events[i].memtype;
@@ -256,11 +242,16 @@ grub_mmap_iterate (grub_memory_hook_t hook, void *hook_data)
 	    }
 	}
 
+      /* Resolve all events at this address before reporting a region.  */
+      if (i + 1 < ctx.count
+	  && ctx.scanline_events[i + 1].pos == ctx.scanline_events[i].pos)
+	continue;
+
       /* Determine current region type. */
       curtype = -1;
       {
 	int k;
-	for (k = current_priority - 1; k >= 0; k--)
+	for (k = priorities - 1; k >= 0; k--)
 	  if (present[k].present)
 	    {
 	      curtype = present[k].val;
@@ -276,9 +267,8 @@ grub_mmap_iterate (grub_memory_hook_t hook, void *hook_data)
 	  && hook (lastaddr, ctx.scanline_events[i].pos - lastaddr, lasttype,
 		   hook_data))
 	{
-	  grub_free (ctx.scanline_events);
-	  grub_free (present);
-	  return GRUB_ERR_NONE;
+	  err = grub_errno;
+	  break;
 	}
 
       /* Update last values if necessary. */
@@ -289,9 +279,22 @@ grub_mmap_iterate (grub_memory_hook_t hook, void *hook_data)
 	}
     }
 
-  grub_free (ctx.scanline_events);
+out:
+  if (present)
+    {
+      int k;
+
+      for (k = 0; k < priorities; k++)
+	while (present[k].next)
+	  {
+	    struct mm_list *p = present[k].next;
+	    present[k].next = p->next;
+	    grub_free (p);
+	  }
+    }
   grub_free (present);
-  return GRUB_ERR_NONE;
+  grub_free (ctx.scanline_events);
+  return err;
 }
 
 #ifndef GRUB_MMAP_REGISTER_BY_FIRMWARE
@@ -545,11 +548,11 @@ static grub_command_t cmd, cmd_cut;
 GRUB_MOD_INIT(mmap)
 {
   cmd = grub_register_command_lockdown ("badram", grub_cmd_badram,
-                                        N_("ADDR1,MASK1[,ADDR2,MASK2[,...]]"),
-                                        N_("Declare memory regions as faulty (badram)."));
+					N_("ADDR1,MASK1[,ADDR2,MASK2[,...]]"),
+					N_("Declare memory regions as faulty (badram)."));
   cmd_cut = grub_register_command_lockdown ("cutmem", grub_cmd_cutmem,
-                                            N_("FROM[K|M|G] TO[K|M|G]"),
-                                            N_("Remove any memory regions in specified range."));
+					    N_("FROM[K|M|G] TO[K|M|G]"),
+					    N_("Remove any memory regions in specified range."));
 
 }
 

@@ -18,6 +18,7 @@
  */
 
 #include <grub/misc.h>
+#include <grub/safemath.h>
 #include <grub/mm.h>
 #include <grub/efi/api.h>
 #include <grub/efi/efi.h>
@@ -241,14 +242,40 @@ stop_broadcom (void)
 
 #endif
 
-grub_err_t
-grub_efi_finish_boot_services (grub_efi_uintn_t *outbuf_size, void *outbuf,
-			       grub_efi_uintn_t *map_key,
-			       grub_efi_uintn_t *efi_desc_size,
-			       grub_efi_uint32_t *efi_desc_version)
+static grub_efi_memory_descriptor_t *
+get_memory_map_alloc (grub_efi_uintn_t *memory_map_size,
+		      grub_efi_uintn_t *descriptor_size,
+		      grub_efi_uintn_t *map_key,
+		      grub_efi_uint32_t *descriptor_version,
+		      grub_efi_uintn_t *allocated_size);
+
+/* After the first ExitBootServices call, firmware may have partially shut down
+   boot services.  Returning to the GRUB command loop is no longer safe.  */
+static void __attribute__ ((noreturn))
+reset_after_failed_exit (void)
 {
-  grub_efi_boot_services_t *b;
+  grub_efi_system_table->runtime_services->reset_system (GRUB_EFI_RESET_COLD,
+							 GRUB_EFI_ABORTED, 0, NULL);
+  for (;;)
+    ;
+}
+
+grub_err_t
+grub_efi_finish_boot_services_with_hook (grub_efi_uintn_t *outbuf_size,
+					void *outbuf,
+					grub_efi_uintn_t *map_key,
+					grub_efi_uintn_t *efi_desc_size,
+					grub_efi_uint32_t *efi_desc_version,
+					grub_efi_memory_map_hook_t hook,
+					void *hook_data)
+{
+  grub_efi_boot_services_t *b = grub_efi_system_table->boot_services;
   grub_efi_status_t status;
+  grub_efi_memory_descriptor_t *map;
+  grub_efi_uintn_t capacity, size, key, desc_size;
+  grub_efi_uint32_t desc_version;
+  grub_err_t err;
+  bool attempted = false;
 
 #if defined (__i386__) || defined (__x86_64__)
   const grub_uint16_t apple[] = { 'A', 'p', 'p', 'l', 'e' };
@@ -258,54 +285,61 @@ grub_efi_finish_boot_services (grub_efi_uintn_t *outbuf_size, void *outbuf,
 			   apple, sizeof (apple)) == 0);
 #endif
 
-  while (1)
+  map = get_memory_map_alloc (&size, &desc_size, &key, &desc_version,
+			      &capacity);
+  if (!map)
+    return grub_errno;
+
+  for (;;)
     {
-      if (grub_efi_get_memory_map (&finish_mmap_size, finish_mmap_buf, &finish_key,
-				   &finish_desc_size, &finish_desc_version) < 0)
-	return grub_error (GRUB_ERR_IO, "couldn't retrieve memory map");
-
-      if (outbuf && *outbuf_size < finish_mmap_size)
-	return grub_error (GRUB_ERR_IO, "memory map buffer is too small");
-
-      finish_mmap_buf = grub_malloc (finish_mmap_size);
-      if (!finish_mmap_buf)
-	return grub_errno;
-
-      if (grub_efi_get_memory_map (&finish_mmap_size, finish_mmap_buf, &finish_key,
-				   &finish_desc_size, &finish_desc_version) <= 0)
+      if (outbuf && *outbuf_size < size)
 	{
-	  grub_free (finish_mmap_buf);
-	  finish_mmap_buf = NULL;
-	  return grub_error (GRUB_ERR_IO, "couldn't retrieve memory map");
+	  if (attempted)
+	    reset_after_failed_exit ();
+	  err = grub_error (GRUB_ERR_IO, "memory map buffer is too small");
+	  goto fail;
 	}
 
-      b = grub_efi_system_table->boot_services;
-      status = b->exit_boot_services (grub_efi_image_handle, finish_key);
+      if (hook)
+	{
+	  err = hook (map, size, desc_size, hook_data);
+	  if (err)
+	    {
+	      if (attempted)
+		reset_after_failed_exit ();
+	      err = grub_error (err, "cannot prepare final EFI memory map");
+	      goto fail;
+	    }
+	}
+
+      status = b->exit_boot_services (grub_efi_image_handle, key);
       if (status == GRUB_EFI_SUCCESS)
 	break;
+      if (status != GRUB_EFI_INVALID_PARAMETER || attempted)
+	reset_after_failed_exit ();
 
-      if (status != GRUB_EFI_INVALID_PARAMETER)
-	{
-	  grub_free (finish_mmap_buf);
-	  finish_mmap_buf = NULL;
-	  return grub_error (GRUB_ERR_IO, "couldn't terminate EFI services");
-	}
-
-      grub_free (finish_mmap_buf);
-      finish_mmap_buf = NULL;
-      grub_printf ("Trying to terminate EFI services again\n");
+      attempted = true;
+      size = capacity;
+      if (grub_efi_get_memory_map (&size, map, &key, &desc_size,
+				   &desc_version) != 1)
+	reset_after_failed_exit ();
     }
+  finish_mmap_buf = map;
+  finish_mmap_size = size;
+  finish_key = key;
+  finish_desc_size = desc_size;
+  finish_desc_version = desc_version;
   grub_efi_is_finished = 1;
   if (outbuf_size)
-    *outbuf_size = finish_mmap_size;
+    *outbuf_size = size;
   if (outbuf)
-    grub_memcpy (outbuf, finish_mmap_buf, finish_mmap_size);
+    grub_memcpy (outbuf, map, size);
   if (map_key)
-    *map_key = finish_key;
+    *map_key = key;
   if (efi_desc_size)
-    *efi_desc_size = finish_desc_size;
+    *efi_desc_size = desc_size;
   if (efi_desc_version)
-    *efi_desc_version = finish_desc_version;
+    *efi_desc_version = desc_version;
 
   /*
    * We cannot request new memory regions from the EFI Boot Services anymore.
@@ -319,6 +353,21 @@ grub_efi_finish_boot_services (grub_efi_uintn_t *outbuf_size, void *outbuf,
 #endif
 
   return GRUB_ERR_NONE;
+
+ fail:
+  grub_free (map);
+  return err;
+}
+
+grub_err_t
+grub_efi_finish_boot_services (grub_efi_uintn_t *outbuf_size, void *outbuf,
+			       grub_efi_uintn_t *map_key,
+			       grub_efi_uintn_t *efi_desc_size,
+			       grub_efi_uint32_t *efi_desc_version)
+{
+  return grub_efi_finish_boot_services_with_hook (outbuf_size, outbuf, map_key,
+						 efi_desc_size, efi_desc_version,
+						 NULL, NULL);
 }
 
 /*
@@ -342,7 +391,13 @@ grub_efi_find_mmap_size (void)
    * Add an extra page, since UEFI can alter the memory map itself on
    * callbacks or explicit calls, including console output.
    */
-  return ALIGN_UP (mmap_size + GRUB_EFI_PAGE_SIZE, GRUB_EFI_PAGE_SIZE);
+  if (grub_add (mmap_size, GRUB_EFI_PAGE_SIZE, &mmap_size)
+      || ALIGN_UP_OVF (mmap_size, GRUB_EFI_PAGE_SIZE, &mmap_size))
+    {
+      grub_error (GRUB_ERR_OUT_OF_RANGE, "EFI memory map is too large");
+      return 0;
+    }
+  return mmap_size;
 }
 
 /* Get the memory map as defined in the EFI spec. Return 1 if successful,
@@ -358,7 +413,7 @@ grub_efi_get_memory_map (grub_efi_uintn_t *memory_map_size,
   grub_efi_boot_services_t *b;
   grub_efi_uintn_t key;
   grub_efi_uint32_t version;
-  grub_efi_uintn_t size;
+  grub_efi_uintn_t size, capacity = *memory_map_size;
 
   if (grub_efi_is_finished)
     {
@@ -371,7 +426,7 @@ grub_efi_get_memory_map (grub_efi_uintn_t *memory_map_size,
 	      grub_memcpy (memory_map, finish_mmap_buf, *memory_map_size);
 	      ret = 0;
 	    }
-          else
+	  else
 	    grub_memcpy (memory_map, finish_mmap_buf, finish_mmap_size);
 	}
       else
@@ -400,17 +455,77 @@ grub_efi_get_memory_map (grub_efi_uintn_t *memory_map_size,
   if (! descriptor_size)
     descriptor_size = &size;
 
+  *descriptor_size = 0;
   b = grub_efi_system_table->boot_services;
   status = b->get_memory_map (memory_map_size, memory_map, map_key,
 			      descriptor_size, descriptor_version);
+  if (status == GRUB_EFI_SUCCESS)
+    {
+      if (*memory_map_size > capacity
+	  || *descriptor_size < sizeof (*memory_map)
+	  || *memory_map_size % *descriptor_size != 0)
+	return -1;
+      return 1;
+    }
   if (*descriptor_size == 0)
     *descriptor_size = sizeof (grub_efi_memory_descriptor_t);
-  if (status == GRUB_EFI_SUCCESS)
-    return 1;
-  else if (status == GRUB_EFI_BUFFER_TOO_SMALL)
+  if (status == GRUB_EFI_BUFFER_TOO_SMALL && *memory_map_size > capacity)
     return 0;
-  else
-    return -1;
+  return -1;
+}
+
+/* Return a complete memory map allocated from the GRUB heap.  */
+static grub_efi_memory_descriptor_t *
+get_memory_map_alloc (grub_efi_uintn_t *memory_map_size,
+		      grub_efi_uintn_t *descriptor_size,
+		      grub_efi_uintn_t *map_key,
+		      grub_efi_uint32_t *descriptor_version,
+		      grub_efi_uintn_t *allocated_size)
+{
+  grub_efi_uintn_t size = grub_efi_find_mmap_size ();
+  grub_efi_memory_descriptor_t *map;
+  int status;
+
+  if (!size)
+    return NULL;
+
+  for (;;)
+    {
+      grub_efi_uintn_t stride, key, capacity = size;
+      grub_efi_uint32_t version;
+
+      map = grub_malloc (size);
+      if (!map)
+	return NULL;
+
+      status = grub_efi_get_memory_map (&size, map, &key, &stride, &version);
+      if (status > 0)
+	{
+	  *memory_map_size = size;
+	  *descriptor_size = stride;
+	  if (allocated_size)
+	    *allocated_size = capacity;
+	  if (map_key)
+	    *map_key = key;
+	  if (descriptor_version)
+	    *descriptor_version = version;
+	  return map;
+	}
+
+      grub_free (map);
+      if (status < 0)
+	{
+	  grub_error (GRUB_ERR_IO, "cannot get EFI memory map");
+	  return NULL;
+	}
+    }
+}
+
+grub_efi_memory_descriptor_t *
+grub_efi_get_memory_map_alloc (grub_efi_uintn_t *memory_map_size,
+			       grub_efi_uintn_t *descriptor_size)
+{
+  return get_memory_map_alloc (memory_map_size, descriptor_size, NULL, NULL, NULL);
 }
 
 /* Sort the memory map in place.  */
@@ -461,37 +576,33 @@ filter_memory_map (grub_efi_memory_descriptor_t *memory_map,
        desc < memory_map_end;
        desc = NEXT_MEMORY_DESCRIPTOR (desc, desc_size))
     {
-      if (desc->type == GRUB_EFI_CONVENTIONAL_MEMORY
-#if 1
-	  && desc->physical_start <= GRUB_EFI_MAX_USABLE_ADDRESS
-#endif
-	  && desc->physical_start + PAGES_TO_BYTES (desc->num_pages) > 0x100000
-	  && desc->num_pages != 0)
+      grub_uint64_t start, end, size, pages;
+
+      if (desc->type != GRUB_EFI_CONVENTIONAL_MEMORY
+	  || desc->physical_start > GRUB_EFI_MAX_USABLE_ADDRESS
+	  || !desc->num_pages)
+	continue;
+      if (!grub_efi_mmap_region_size (desc, &size))
 	{
-	  grub_memcpy (filtered_desc, desc, desc_size);
-
-	  /* Avoid less than 1MB, because some loaders seem to be confused.  */
-	  if (desc->physical_start < 0x100000)
-	    {
-	      desc->num_pages -= BYTES_TO_PAGES (0x100000
-						 - desc->physical_start);
-	      desc->physical_start = 0x100000;
-	    }
-
-#if 1
-	  if (BYTES_TO_PAGES (filtered_desc->physical_start)
-	      + filtered_desc->num_pages
-	      > BYTES_TO_PAGES_DOWN (GRUB_EFI_MAX_USABLE_ADDRESS))
-	    filtered_desc->num_pages
-	      = (BYTES_TO_PAGES_DOWN (GRUB_EFI_MAX_USABLE_ADDRESS)
-		 - BYTES_TO_PAGES (filtered_desc->physical_start));
-#endif
-
-	  if (filtered_desc->num_pages == 0)
-	    continue;
-
-	  filtered_desc = NEXT_MEMORY_DESCRIPTOR (filtered_desc, desc_size);
+	  grub_error (GRUB_ERR_OUT_OF_RANGE, "invalid EFI memory region");
+	  return NULL;
 	}
+
+      /* Leave memory below 1 MiB available to loaders.  */
+      start = grub_max (desc->physical_start, 0x100000ULL);
+      end = grub_min (desc->physical_start + size,
+		      ALIGN_DOWN (GRUB_EFI_MAX_USABLE_ADDRESS,
+				  GRUB_EFI_PAGE_SIZE));
+      if (start >= end)
+	continue;
+      pages = BYTES_TO_PAGES_DOWN (end - start);
+      if (!pages)
+	continue;
+
+      grub_memcpy (filtered_desc, desc, desc_size);
+      filtered_desc->physical_start = start;
+      filtered_desc->num_pages = pages;
+      filtered_desc = NEXT_MEMORY_DESCRIPTOR (filtered_desc, desc_size);
     }
 
   return filtered_desc;
@@ -597,36 +708,34 @@ grub_efi_mm_add_regions (grub_size_t required_bytes, unsigned int flags)
   grub_efi_uintn_t desc_size;
   grub_err_t err;
   int mm_status;
+  grub_efi_uintn_t capacity = MEMORY_MAP_SIZE;
 
-  /* Prepare a memory region to store two memory maps.  */
-  alloc_size = 2 * BYTES_TO_PAGES (MEMORY_MAP_SIZE);
-  memory_map = grub_efi_allocate_any_pages (alloc_size);
-  if (! memory_map)
-    return grub_error (GRUB_ERR_OUT_OF_MEMORY, "cannot allocate memory for memory map");
-
-  /* Obtain descriptors for available memory.  */
-  map_size = MEMORY_MAP_SIZE;
-
-  mm_status = grub_efi_get_memory_map (&map_size, memory_map, 0, &desc_size, 0);
-
-  if (mm_status == 0)
+  /* The heap cannot allocate its own map.  Reserve firmware pages for both the
+     original and filtered maps, retrying if the map grows.  */
+  for (;;)
     {
-      grub_efi_free_pages ((grub_efi_physical_address_t)(grub_addr_t) memory_map, alloc_size);
+      grub_efi_uintn_t bytes;
 
-      /* Freeing/allocating operations may increase memory map size.  */
-      map_size += desc_size * 32;
-
-      alloc_size = 2 * BYTES_TO_PAGES (map_size);
+      if (grub_mul (capacity, 2, &bytes))
+	return grub_error (GRUB_ERR_OUT_OF_RANGE, "EFI memory map is too large");
+      alloc_size = BYTES_TO_PAGES_DOWN (bytes);
       memory_map = grub_efi_allocate_any_pages (alloc_size);
-      if (! memory_map)
-	return grub_error (GRUB_ERR_OUT_OF_MEMORY, "cannot allocate memory for new memory map");
+      if (!memory_map)
+	return grub_errno;
 
-      mm_status = grub_efi_get_memory_map (&map_size, memory_map, 0,
-					   &desc_size, 0);
+      map_size = capacity;
+      mm_status = grub_efi_get_memory_map (&map_size, memory_map, NULL,
+					   &desc_size, NULL);
+      if (mm_status > 0)
+	break;
+
+      grub_efi_free_pages ((grub_efi_physical_address_t) (grub_addr_t) memory_map,
+			   alloc_size);
+      if (mm_status < 0)
+	return grub_error (GRUB_ERR_IO, "cannot get EFI memory map");
+      if (ALIGN_UP_OVF (map_size, GRUB_EFI_PAGE_SIZE, &capacity))
+	return grub_error (GRUB_ERR_OUT_OF_RANGE, "EFI memory map is too large");
     }
-
-  if (mm_status < 0)
-    return grub_error (GRUB_ERR_OUT_OF_MEMORY, "error fetching memory map from EFI");
 
   memory_map_end = NEXT_MEMORY_DESCRIPTOR (memory_map, map_size);
 
@@ -635,17 +744,15 @@ grub_efi_mm_add_regions (grub_size_t required_bytes, unsigned int flags)
   filtered_memory_map_end = filter_memory_map (memory_map, filtered_memory_map,
 					       desc_size, memory_map_end);
 
-  /* Sort the filtered descriptors, so that GRUB can allocate pages
-     from smaller regions.  */
-  sort_memory_map (filtered_memory_map, desc_size, filtered_memory_map_end);
-
-  /* Allocate memory regions for GRUB's memory management.  */
-  err = add_memory_regions (filtered_memory_map, desc_size,
-			    filtered_memory_map_end,
-			    BYTES_TO_PAGES (required_bytes),
-			    flags);
-  if (err != GRUB_ERR_NONE)
-    return err;
+  if (filtered_memory_map_end == NULL)
+    err = grub_errno;
+  else
+    {
+      sort_memory_map (filtered_memory_map, desc_size, filtered_memory_map_end);
+      err = add_memory_regions (filtered_memory_map, desc_size,
+				filtered_memory_map_end,
+				BYTES_TO_PAGES (required_bytes), flags);
+    }
 
 #if 0
   /* For debug.  */
@@ -663,7 +770,7 @@ grub_efi_mm_add_regions (grub_size_t required_bytes, unsigned int flags)
   /* Release the memory maps.  */
   grub_efi_free_pages ((grub_efi_physical_address_t)(grub_addr_t) memory_map, alloc_size);
 
-  return GRUB_ERR_NONE;
+  return err;
 }
 
 void
@@ -681,18 +788,9 @@ grub_efi_get_ram_base(grub_addr_t *base_addr)
 {
   grub_efi_memory_descriptor_t *memory_map, *desc;
   grub_efi_uintn_t memory_map_size, desc_size;
-  int ret;
-
-  memory_map_size = grub_efi_find_mmap_size();
-
-  memory_map = grub_malloc (memory_map_size);
-  if (! memory_map)
-    return GRUB_ERR_OUT_OF_MEMORY;
-  ret = grub_efi_get_memory_map (&memory_map_size, memory_map, NULL,
-				 &desc_size, NULL);
-
-  if (ret < 1)
-    return GRUB_ERR_BUG;
+  memory_map = grub_efi_get_memory_map_alloc (&memory_map_size, &desc_size);
+  if (!memory_map)
+    return grub_errno;
 
   for (desc = memory_map, *base_addr = GRUB_EFI_MAX_USABLE_ADDRESS;
        (grub_addr_t) desc < ((grub_addr_t) memory_map + memory_map_size);
