@@ -158,7 +158,15 @@ grub_macho_cmds_iterate (grub_macho_t macho,
   hdrs = macho->cmdsXX;
   for (i = 0; i < macho->ncmdsXX; i++)
     {
-      struct grub_macho_cmd *hdr = (struct grub_macho_cmd *) hdrs;
+      struct grub_macho_cmd *hdr;
+      if ((grub_size_t) (hdrs - macho->cmdsXX) + sizeof (*hdr)
+	  > macho->cmdsizeXX)
+	return grub_error (GRUB_ERR_BAD_OS, "invalid Mach-O command size");
+      hdr = (struct grub_macho_cmd *) hdrs;
+      if (hdr->cmdsize < sizeof (*hdr)
+	  || (grub_size_t) (hdrs - macho->cmdsXX) + hdr->cmdsize
+	     > macho->cmdsizeXX)
+	return grub_error (GRUB_ERR_BAD_OS, "invalid Mach-O command size");
       if (hook (macho, hdr, hook_arg))
 	break;
       hdrs += hdr->cmdsize;
@@ -219,6 +227,8 @@ calcsize (grub_macho_t _macho __attribute__ ((unused)),
   struct calcsize_ctx *ctx = _arg;
   if (hdr->cmd != GRUB_MACHO_CMD_SEGMENT)
     return 0;
+  if (hdr0->cmdsize < sizeof (*hdr))
+    return 0;
 
   if (! hdr->vmsize)
     return 0;
@@ -268,6 +278,8 @@ struct do_load_ctx
   char *offset;
   const char *filename;
   int *darwin_version;
+  grub_macho_addr_t alloc_start;
+  grub_macho_addr_t alloc_end;
 };
 
 static int
@@ -280,11 +292,24 @@ do_load(grub_macho_t _macho,
 
   if (hdr->cmd != GRUB_MACHO_CMD_SEGMENT)
     return 0;
+  if (hdr0->cmdsize < sizeof (*hdr))
+    {
+      grub_error (GRUB_ERR_BAD_OS, "Mach-O segment command too small");
+      return 1;
+    }
 
   if (! hdr->filesize && (ctx->flags & GRUB_MACHO_NOBSS))
     return 0;
   if (! hdr->vmsize)
     return 0;
+
+  if (hdr->vmaddr < ctx->alloc_start
+      || hdr->vmaddr > ctx->alloc_end
+      || hdr->vmsize > ctx->alloc_end - hdr->vmaddr)
+    {
+      grub_error (GRUB_ERR_BAD_OS, "Mach-O segment vmaddr out of bounds");
+      return 1;
+    }
 
   if (hdr->filesize)
     {
@@ -347,13 +372,17 @@ do_load(grub_macho_t _macho,
 /* Load every loadable segment into memory specified by `_load_hook'.  */
 grub_err_t
 SUFFIX (grub_macho_load) (grub_macho_t macho, const char *filename,
-			  char *offset, int flags, int *darwin_version)
+			  char *offset, int flags, int *darwin_version,
+			  grub_macho_addr_t alloc_start,
+			  grub_macho_addr_t alloc_end)
 {
   struct do_load_ctx ctx = {
     .flags = flags,
     .offset = offset,
     .filename = filename,
-    .darwin_version = darwin_version
+    .darwin_version = darwin_version,
+    .alloc_start = alloc_start,
+    .alloc_end = alloc_end,
   };
 
   if (darwin_version)
@@ -370,7 +399,8 @@ find_entry_point (grub_macho_t _macho __attribute__ ((unused)),
 			    void *_arg)
 {
   grub_macho_addr_t *entry_point = _arg;
-  if (hdr->cmd == GRUB_MACHO_CMD_THREAD)
+  if (hdr->cmd == GRUB_MACHO_CMD_THREAD
+      && hdr->cmdsize >= sizeof (grub_macho_thread_t))
     *entry_point = ((grub_macho_thread_t *) hdr)->entry_point;
   return 0;
 }
