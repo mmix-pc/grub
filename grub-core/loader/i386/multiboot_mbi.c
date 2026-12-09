@@ -533,6 +533,7 @@ grub_multiboot_make_mbi (grub_uint32_t *target)
 	  modlist[i].mod_start = cur->start;
 	  modlist[i].mod_end = modlist[i].mod_start + cur->size;
 	  modlist[i].cmdline = ptrdest;
+	  modlist[i].pad = 0;
 	  grub_memcpy (ptrorig, cur->cmdline, cur->cmdline_size);
 	  ptrorig += ALIGN_UP (cur->cmdline_size, 4);
 	  ptrdest += ALIGN_UP (cur->cmdline_size, 4);
@@ -703,14 +704,14 @@ grub_multiboot_add_module (grub_addr_t start, grub_size_t size,
       return grub_errno;
     }
   newmod->cmdline_size = len;
-  total_modcmd += ALIGN_UP (len, 4);
 
   err = grub_create_loader_cmdline (argc, argv, newmod->cmdline,
 				    newmod->cmdline_size, GRUB_VERIFY_MODULE_CMDLINE);
   if (err)
     {
+      grub_free (newmod->cmdline);
       grub_free (newmod);
-      return grub_errno;
+      return err;
     }
 
   if (modules_last)
@@ -720,6 +721,7 @@ grub_multiboot_add_module (grub_addr_t start, grub_size_t size,
   modules_last = newmod;
 
   modcnt++;
+  total_modcmd += ALIGN_UP (len, 4);
 
   return GRUB_ERR_NONE;
 }
