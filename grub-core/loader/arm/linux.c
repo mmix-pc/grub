@@ -28,6 +28,7 @@
 #include <grub/cpu/linux.h>
 #include <grub/efi/efi.h>
 #include <grub/lib/cmdline.h>
+#include <grub/safemath.h>
 #include <grub/linux.h>
 #include <grub/verify.h>
 
@@ -356,13 +357,14 @@ static grub_err_t
 grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 		int argc, char *argv[])
 {
-  int size;
+  grub_size_t size, alloc_size;
   grub_err_t err;
   grub_file_t file;
-  grub_dl_ref (my_mod);
 
   if (argc == 0)
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
+
+  grub_dl_ref (my_mod);
 
   file = grub_file_open (argv[0], GRUB_FILE_TYPE_LINUX_KERNEL);
   if (!file)
@@ -376,12 +378,16 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
   grub_loader_set (linux_boot, linux_unload, 0);
 
   size = grub_loader_cmdline_size (argc, argv);
-  linux_args = grub_malloc (size + sizeof (LINUX_IMAGE));
-  if (!linux_args)
+  if (size == 0)
+    goto unload;
+  if (grub_add (size, sizeof (LINUX_IMAGE) - 1, &alloc_size))
     {
-      grub_loader_unset();
-      goto fail;
+      grub_error (GRUB_ERR_OUT_OF_RANGE, N_("command line is too long"));
+      goto unload;
     }
+  linux_args = grub_malloc (alloc_size);
+  if (!linux_args)
+    goto unload;
 
   /* Create kernel command line.  */
   grub_memcpy (linux_args, LINUX_IMAGE, sizeof (LINUX_IMAGE));
@@ -389,9 +395,13 @@ grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)),
 				    linux_args + sizeof (LINUX_IMAGE) - 1, size,
 				    GRUB_VERIFY_KERNEL_CMDLINE);
   if (err)
-    goto fail;
+    goto unload;
 
   return GRUB_ERR_NONE;
+
+ unload:
+  grub_loader_unset ();
+  return grub_errno;
 
 fail:
   grub_dl_unref (my_mod);
