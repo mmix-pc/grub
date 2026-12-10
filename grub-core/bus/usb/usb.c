@@ -27,6 +27,7 @@
 GRUB_MOD_LICENSE ("GPLv3+");
 
 static struct grub_usb_attach_desc *attach_hooks;
+static struct grub_usb_attach_desc_devid *attach_hooks_devid;
 
 #if 0
 /* Context for grub_usb_controller_iterate.  */
@@ -241,11 +242,24 @@ void grub_usb_device_attach (grub_usb_device_t dev)
     {
       struct grub_usb_desc_if *interf;
       struct grub_usb_attach_desc *desc;
+      struct grub_usb_attach_desc_devid *desc_devid;
 
       interf = dev->config[0].interf[i].descif;
 
       grub_dprintf ("usb", "iterate: interf=%d, class=%d, subclass=%d, protocol=%d\n",
 		    i, interf->class, interf->subclass, interf->protocol);
+
+      if (dev->config[0].interf[i].attached)
+	continue;
+
+      FOR_LIST_ELEMENTS (desc_devid, attach_hooks_devid)
+	if (dev->descdev.vendorid == desc_devid->vendorid
+	    && dev->descdev.prodid == desc_devid->prodid
+	    && desc_devid->hook (dev, 0, i))
+	  {
+	    dev->config[0].interf[i].attached = 1;
+	    break;
+	  }
 
       if (dev->config[0].interf[i].attached)
 	continue;
@@ -277,6 +291,8 @@ void grub_usb_device_attach (grub_usb_device_t dev)
 	  grub_dl_load ("usbserial_ftdi");
 	  grub_print_error ();
 	  grub_dl_load ("usbserial_pl2303");
+	  grub_print_error ();
+	  grub_dl_load ("usbserial_ch341");
 	  grub_print_error ();
 	  grub_dl_load ("usbserial_usbdebug");
 	  grub_print_error ();
@@ -330,6 +346,45 @@ grub_usb_register_attach_hook_class (struct grub_usb_attach_desc *desc)
 
 void
 grub_usb_unregister_attach_hook_class (struct grub_usb_attach_desc *desc)
+{
+  grub_list_remove (GRUB_AS_LIST (desc));
+}
+
+/* Helper for grub_usb_register_attach_hook_devid.  */
+static int
+grub_usb_register_attach_hook_devid_iter (grub_usb_device_t usbdev, void *data)
+{
+  struct grub_usb_attach_desc_devid *desc = data;
+  struct grub_usb_desc_device *descdev = &usbdev->descdev;
+  int i;
+
+  if (descdev->vendorid != desc->vendorid || descdev->prodid != desc->prodid
+      || descdev->configcnt == 0)
+    return 0;
+
+  /* XXX: Just check configuration 0 for now.  */
+  for (i = 0; i < usbdev->config[0].descconf->numif; i++)
+    {
+      if (usbdev->config[0].interf[i].attached)
+	continue;
+
+      if (desc->hook (usbdev, 0, i))
+	usbdev->config[0].interf[i].attached = 1;
+    }
+
+  return 0;
+}
+
+void
+grub_usb_register_attach_hook_devid (struct grub_usb_attach_desc_devid *desc)
+{
+  grub_list_push (GRUB_AS_LIST_P (&attach_hooks_devid), GRUB_AS_LIST (desc));
+
+  grub_usb_iterate (grub_usb_register_attach_hook_devid_iter, desc);
+}
+
+void
+grub_usb_unregister_attach_hook_devid (struct grub_usb_attach_desc_devid *desc)
 {
   grub_list_remove (GRUB_AS_LIST (desc));
 }

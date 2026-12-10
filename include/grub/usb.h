@@ -309,6 +309,20 @@ struct grub_usb_attach_desc
 void grub_usb_register_attach_hook_class (struct grub_usb_attach_desc *desc);
 void grub_usb_unregister_attach_hook_class (struct grub_usb_attach_desc *desc);
 
+/* Attach hook for the devices with a given vendor and product ID,
+   whatever their class.  */
+struct grub_usb_attach_desc_devid
+{
+  struct grub_usb_attach_desc_devid *next;
+  struct grub_usb_attach_desc_devid **prev;
+  grub_uint16_t vendorid;
+  grub_uint16_t prodid;
+  grub_usb_attach_hook_class hook;
+};
+
+void grub_usb_register_attach_hook_devid (struct grub_usb_attach_desc_devid *desc);
+void grub_usb_unregister_attach_hook_devid (struct grub_usb_attach_desc_devid *desc);
+
 void grub_usb_poll_devices (int wait_for_completion);
 
 void grub_usb_device_attach (grub_usb_device_t dev);

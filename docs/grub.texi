@@ -4481,6 +4481,7 @@ Modules can be loaded via the @command{insmod} (@pxref{insmod}) command.
 * usb_keyboard_module::
 * usbms_module::
 * usbserial_common_module::
+* usbserial_ch341_module::
 * usbserial_ftdi_module::
 * usbserial_pl2303_module::
 * usbserial_usbdebug_module::
@@ -6285,6 +6286,13 @@ This module provides support for USB Mass Storage devices in GRUB.
 This module provides support for common operations needed to support USB Serial
 port adapters in GRUB (to support a model / type specific USB to serial
 adapter defined in another module).
+
+@node usbserial_ch341_module
+@section usbserial_ch341
+This module provides support for USB to serial adapters based on the WCH CH340
+and CH341 chips, with vendor ID 0x1a86 and product ID 0x7523 (CH340) or 0x5523
+(CH341 in serial mode).  Only 8 data bits without parity are supported, with
+one or two stop bits and speeds from 2400 to 230400 baud.
 
 @node usbserial_ftdi_module
 @section usbserial_ftdi

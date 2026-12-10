@@ -1036,9 +1036,11 @@ parse_halt (grub_usb_controller_t dev,
 		    tderr_virt, tderr_virt->tr_index);
       if (transfer->last_trans == -1)
 	break;
+      /* BufferEnd points at the last byte of the buffer, so the number of
+	 bytes left untransferred is (BufferEnd - CurrentBufferPointer + 1).  */
       *actual = transfer->transactions[transfer->last_trans].size
 	- (grub_le_to_cpu32 (tderr_virt->buffer_end)
-	   - grub_le_to_cpu32 (tderr_virt->buffer))
+	   - grub_le_to_cpu32 (tderr_virt->buffer) + 1)
 	+ transfer->transactions[transfer->last_trans].preceding;
       err = GRUB_USB_ERR_NONE;
       break;
