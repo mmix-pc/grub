@@ -364,7 +364,11 @@ grub_util_biosdisk_flush (struct grub_disk *disk)
   grub_util_fd_sync (data->fd);
 #ifdef __linux__
   if (data->is_disk)
-    ioctl (data->fd, BLKFLSBUF, 0);
+    if (ioctl (data->fd, BLKFLSBUF, 0))
+      {
+	return grub_error (GRUB_ERR_BAD_DEVICE,
+		    "cannot flush buffer cache `%s'", data->dev);
+      }
 #endif
   return GRUB_ERR_NONE;
 }
