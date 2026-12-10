@@ -17,6 +17,7 @@
  *  along with GRUB.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "tss2_types.h"
 #include <grub/err.h>
 #include <grub/mm.h>
 #include <grub/misc.h>
@@ -314,6 +315,52 @@ grub_tpm2_policypcr (const TPMI_SH_POLICY_t policySessions,
     return responseCode;
 
   /* Unmarshal*/
+  if (tag == TPM_ST_SESSIONS)
+    grub_tpm2_buffer_unpack_u32 (&out, &param_size);
+  if (tag == TPM_ST_SESSIONS)
+    grub_Tss2_MU_TPMS_AUTH_RESPONSE_Unmarshal (&out, authResponse);
+  if (out.error != 0)
+    return TPM_RC_FAILURE;
+
+  return TPM_RC_SUCCESS;
+}
+
+TPM_RC_t
+grub_tpm2_policypassword (const TPMI_SH_POLICY_t policySession,
+             const TPMS_AUTH_COMMAND_t *authCommand,
+             TPMS_AUTH_RESPONSE_t *authResponse)
+{
+  TPM_RC_t rc;
+  struct grub_tpm2_buffer in;
+  struct grub_tpm2_buffer out;
+  TPMS_AUTH_RESPONSE_t authResponseTmp;
+  TPMI_ST_COMMAND_TAG_t tag = authCommand ? TPM_ST_SESSIONS : TPM_ST_NO_SESSIONS;
+  TPM_RC_t responseCode;
+  grub_uint32_t param_size;
+
+  if (authResponse == NULL) {
+    authResponse = &authResponseTmp;
+  }
+
+  grub_memset (authResponse, 0, sizeof(*authResponse));
+
+  grub_tpm2_buffer_init (&in);
+  grub_tpm2_buffer_pack_u32 (&in, policySession);
+  if (tag == TPM_ST_SESSIONS)
+    grub_Tss2_MU_TPMS_AUTH_COMMAND_Marshal (&in, authCommand);
+
+  if (in.error != 0)
+    return TPM_RC_FAILURE;
+
+  rc = tpm2_submit_command (tag, TPM_CC_PolicyPassword, &responseCode, &in, &out);
+  if (rc != TPM_RC_SUCCESS)
+    return rc;
+  if (responseCode != TPM_RC_SUCCESS)
+    return responseCode;
+
+  if (out.error != 0)
+    return TPM_RC_FAILURE;
+
   if (tag == TPM_ST_SESSIONS)
     grub_tpm2_buffer_unpack_u32 (&out, &param_size);
   if (tag == TPM_ST_SESSIONS)

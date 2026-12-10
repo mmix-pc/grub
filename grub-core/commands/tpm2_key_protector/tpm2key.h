@@ -84,4 +84,7 @@ grub_tpm2key_get_authpolicy_seq (asn1_node tpm2key, tpm2key_authpolicy_t *authpo
 extern void
 grub_tpm2key_free_authpolicy_seq (tpm2key_authpolicy_t authpol_seq);
 
+extern grub_err_t
+grub_tpm2key_get_emptyauth (asn1_node tpm2key, bool *emptyauth);
+
 #endif /* GRUB_TPM2_TPM2KEY_HEADER */

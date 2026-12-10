@@ -360,6 +360,8 @@ typedef grub_uint32_t TPM_CC_t;
 #define TPM_CC_Sign             ((TPM_CC_t) 0x0000015d)
 #define TPM_CC_PolicyAuthorize  ((TPM_CC_t) 0x0000016a)
 #define TPM_CC_TestParms        ((TPM_CC_t) 0x0000018a)
+#define TPM_CC_PolicyAuthValue  ((TPM_CC_t) 0x0000016b)
+#define TPM_CC_PolicyPassword   ((TPM_CC_t) 0x0000018c)
 
 /* Hash algorithm sizes */
 #define TPM_SHA1_DIGEST_SIZE    20

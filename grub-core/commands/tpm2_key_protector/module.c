@@ -24,6 +24,7 @@
 #include <grub/misc.h>
 #include <grub/mm.h>
 #include <grub/key_protector.h>
+#include <grub/crypto.h>
 
 #include <tss2_buffer.h>
 #include <tss2_types.h>
@@ -54,7 +55,8 @@ typedef enum tpm2_protector_options
   OPTION_KEYFILE,
   OPTION_SRK,
   OPTION_ASYMMETRIC,
-  OPTION_NVINDEX
+  OPTION_NVINDEX,
+  OPTION_PASSWORD
 } tpm2_protector_options_t;
 
 typedef struct tpm2_protector_context
@@ -62,6 +64,7 @@ typedef struct tpm2_protector_context
   tpm2_protector_mode_t mode;
   grub_uint8_t pcrs[TPM_MAX_PCRS];
   grub_uint8_t pcr_count;
+  bool password;
   grub_srk_type_t srk_type;
   TPM_ALG_ID_t bank;
   grub_uint8_t cap_pcrs[TPM_MAX_PCRS];
@@ -166,6 +169,15 @@ static const struct grub_arg_option tpm2_protector_init_cmd_options[] =
       .doc      =
 	N_("Required in NV Index mode, the NV handle to read which must "
 	   "readily exist on the TPM and which contains the key."),
+    },
+    {
+      .longarg = "password",
+      .shortarg = 'P',
+      .flags = 0,
+      .arg = NULL,
+      .type = ARG_TYPE_NONE,
+          .doc =
+      N_("Use Password to unseal"),
     },
     /* End of list */
     {0, 0, 0, 0, 0, 0}
@@ -306,11 +318,13 @@ tpm2_protector_unmarshal_tpm2key (void *sealed_key,
 				  tpm2key_authpolicy_t *authpol_seq,
 				  grub_uint8_t *rsaparent,
 				  grub_uint32_t *parent,
-				  tpm2_sealed_key_t *sk)
+				  tpm2_sealed_key_t *sk,
+				  bool *auth)
 {
   asn1_node tpm2key = NULL;
   grub_uint8_t rsaparent_tmp;
   grub_uint32_t parent_tmp;
+  bool emptyauth_tmp;
   void *sealed_pub = NULL;
   grub_size_t sealed_pub_size;
   void *sealed_priv = NULL;
@@ -352,6 +366,11 @@ tpm2_protector_unmarshal_tpm2key (void *sealed_key,
   err = grub_tpm2key_get_authpolicy_seq (tpm2key, authpol_seq);
   if (err != GRUB_ERR_NONE)
     goto error;
+
+  err = grub_tpm2key_get_emptyauth (tpm2key, &emptyauth_tmp);
+  if (err != GRUB_ERR_NONE)
+    goto error;
+  *auth = !emptyauth_tmp;
 
   /* Retrieve rsaParent */
   err = grub_tpm2key_get_rsaparent (tpm2key, &rsaparent_tmp);
@@ -682,6 +701,19 @@ tpm2_protector_policypcr (TPMI_SH_AUTH_SESSION_t session, struct grub_tpm2_buffe
 }
 
 static grub_err_t
+tpm2_protector_policypassword (TPMI_SH_AUTH_SESSION_t session)
+{
+  TPM_RC_t rc;
+
+  rc = grub_tpm2_policypassword(session, NULL, NULL);
+
+  if (rc != TPM_RC_SUCCESS)
+    return grub_error (GRUB_ERR_BAD_DEVICE, "failed to submit password policy (TPM2_PolicyPassword: 0x%x)", rc);
+
+  return GRUB_ERR_NONE;
+}
+
+static grub_err_t
 tpm2_protector_policyauthorize (TPMI_SH_AUTH_SESSION_t session, struct grub_tpm2_buffer *cmd_buf)
 {
   TPM2B_PUBLIC_t pubkey;
@@ -766,6 +798,10 @@ tpm2_protector_enforce_policy (tpm2key_policy_t policy, TPMI_SH_AUTH_SESSION_t s
     case TPM_CC_PolicyPCR:
       err = tpm2_protector_policypcr (session, &buf);
       break;
+    case TPM_CC_PolicyAuthValue:
+    case TPM_CC_PolicyPassword:
+      err = tpm2_protector_policypassword (session);
+      break;
     case TPM_CC_PolicyAuthorize:
       err = tpm2_protector_policyauthorize (session, &buf);
       break;
@@ -797,6 +833,7 @@ tpm2_protector_simple_policy_seq (const tpm2_protector_context_t *ctx,
 				  tpm2key_policy_t *policy_seq)
 {
   tpm2key_policy_t policy = NULL;
+  tpm2key_policy_t policy_password = NULL;
   struct grub_tpm2_buffer buf;
   TPML_PCR_SELECTION_t pcr_sel = {
     .count = 1,
@@ -813,6 +850,20 @@ tpm2_protector_simple_policy_seq (const tpm2_protector_context_t *ctx,
 
   if (policy_seq == NULL)
     return GRUB_ERR_BAD_ARGUMENT;
+
+  if (ctx->password) {
+    policy_password = grub_malloc (sizeof(struct tpm2key_policy));
+    if (policy_password == NULL)
+      {
+        err = GRUB_ERR_OUT_OF_MEMORY;
+        goto error;
+      }
+    policy_password->cmd_code = TPM_CC_PolicyPassword;
+    policy_password->cmd_policy = NULL;
+    policy_password->cmd_policy_len = 0;
+    grub_list_push (GRUB_AS_LIST_P (policy_seq), GRUB_AS_LIST (policy_password));
+  }
+
 
   grub_tpm2_buffer_init (&buf);
 
@@ -847,13 +898,14 @@ tpm2_protector_simple_policy_seq (const tpm2_protector_context_t *ctx,
 
  error:
   grub_free (policy);
+  grub_free (policy_password);
 
   return err;
 }
 
 static grub_err_t
 tpm2_protector_unseal (tpm2key_policy_t policy_seq, TPM_HANDLE_t sealed_handle,
-		       grub_uint8_t **key, grub_size_t *key_size, bool *dump_pcr)
+    grub_uint8_t **key, grub_size_t *key_size, bool *dump_pcr, char* password)
 {
   TPMS_AUTH_COMMAND_t authCmd = {0};
   TPM2B_SENSITIVE_DATA_t data;
@@ -863,6 +915,9 @@ tpm2_protector_unseal (tpm2key_policy_t policy_seq, TPM_HANDLE_t sealed_handle,
   grub_uint8_t *key_out;
   TPM_RC_t rc;
   grub_err_t err;
+  grub_uint16_t password_size = grub_strlen(password);
+  authCmd.hmac.size = password_size;
+  grub_memcpy(authCmd.hmac.buffer, password, password_size);
 
   *dump_pcr = false;
 
@@ -964,6 +1019,8 @@ tpm2_protector_key_from_buffer (const tpm2_protector_context_t *ctx,
   tpm2key_authpolicy_t authpol_seq = NULL;
   bool dump_pcr = false;
   grub_err_t err;
+  bool authValue = false;
+  char password[sizeof(TPMU_HA_t)] = { 0 };
 
   /*
    * Retrieve sealed key, parent handle, policy sequence, and authpolicy
@@ -977,9 +1034,18 @@ tpm2_protector_key_from_buffer (const tpm2_protector_context_t *ctx,
 					      &authpol_seq,
 					      &rsaparent,
 					      &parent_handle,
-					      &sealed_key);
+					      &sealed_key,
+						  &authValue);
       if (err != GRUB_ERR_NONE)
 	goto exit1;
+
+      if (authValue) {
+        grub_printf("Type TPM Password: ");
+        if (grub_password_get (password , sizeof(password)) == 0) {
+          err = grub_error (GRUB_ERR_BAD_ARGUMENT, N_("TPM password not supplied"));
+          goto exit1;
+        }
+      }
 
       if (rsaparent == 1)
 	{
@@ -1019,7 +1085,7 @@ tpm2_protector_key_from_buffer (const tpm2_protector_context_t *ctx,
   /* Iterate the authpolicy sequence to find one that unseals the key */
   FOR_LIST_ELEMENTS (authpol, authpol_seq)
     {
-      err = tpm2_protector_unseal (authpol->policy_seq, sealed_handle, key, key_size, &dump_pcr);
+      err = tpm2_protector_unseal (authpol->policy_seq, sealed_handle, key, key_size, &dump_pcr, password);
       if (err == GRUB_ERR_NONE)
         break;
 
@@ -1047,7 +1113,7 @@ tpm2_protector_key_from_buffer (const tpm2_protector_context_t *ctx,
 	    goto exit2;
 	}
 
-      err = tpm2_protector_unseal (policy_seq, sealed_handle, key, key_size, &dump_pcr);
+      err = tpm2_protector_unseal (policy_seq, sealed_handle, key, key_size, &dump_pcr, password);
     }
 
   /* Pop error messages on success */
@@ -1068,6 +1134,7 @@ tpm2_protector_key_from_buffer (const tpm2_protector_context_t *ctx,
     grub_tpm2_flushcontext (srk_handle);
 
  exit1:
+  grub_memset(password, 0, sizeof(password));
   grub_tpm2key_free_policy_seq (policy_seq);
   grub_tpm2key_free_authpolicy_seq (authpol_seq);
   return err;
@@ -1106,13 +1173,22 @@ tpm2_protector_load_persistent (const tpm2_protector_context_t *ctx, TPM_HANDLE_
   tpm2key_policy_t policy_seq = NULL;
   bool dump_pcr = false;
   grub_err_t err;
+  char password[sizeof(TPMU_HA_t)] = { 0 };
 
   /* Create a basic policy sequence based on the given PCR selection */
   err = tpm2_protector_simple_policy_seq (ctx, &policy_seq);
   if (err != GRUB_ERR_NONE)
     goto exit;
 
-  err = tpm2_protector_unseal (policy_seq, sealed_handle, key, key_size, &dump_pcr);
+  if (ctx->password) {
+    grub_printf("Type TPM Password: ");
+    if (grub_password_get (password , sizeof(password)) == 0) {
+      err = grub_error (GRUB_ERR_BAD_ARGUMENT, N_("TPM password not supplied"));
+      goto exit;
+    }
+  }
+
+  err = tpm2_protector_unseal (policy_seq, sealed_handle, key, key_size, &dump_pcr, password);
 
   /* Dump PCRs if necessary */
   if (dump_pcr == true)
@@ -1123,7 +1199,7 @@ tpm2_protector_load_persistent (const tpm2_protector_context_t *ctx, TPM_HANDLE_
 
  exit:
   grub_tpm2_flushcontext (sealed_handle);
-
+  grub_memset(password, 0, sizeof(password));
   grub_tpm2key_free_policy_seq (policy_seq);
 
   return err;
@@ -1357,6 +1433,11 @@ tpm2_protector_init_cmd_handler (grub_extcmd_context_t ctxt, int argc,
 	return err;
     }
 
+  if (state[OPTION_PASSWORD].set)
+    {
+      tpm2_protector_ctx.password = true;
+    }
+
   if (state[OPTION_CAPPCRS].set)  /* cap-pcrs */
     {
       err = grub_tpm2_protector_parse_pcrs (state[OPTION_CAPPCRS].arg,
@@ -1461,6 +1542,7 @@ GRUB_MOD_INIT (tpm2_key_protector)
 			  N_("[-m mode] "
 			     "[-p pcr_list] "
 			     "[-b pcr_bank] "
+					 "[-P]"
 			     "[-c pcr_list] "
 			     "[-T tpm2_key_file_path] "
 			     "[-k sealed_key_file_path] "

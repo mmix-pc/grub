@@ -20,6 +20,7 @@
 #ifndef GRUB_TPM2_COMMANDS_HEADER
 #define GRUB_TPM2_COMMANDS_HEADER 1
 
+#include "tss2_types.h"
 #include <tss2_structs.h>
 
 extern TPM_RC_t
@@ -56,6 +57,11 @@ grub_tpm2_policypcr (const TPMI_SH_POLICY_t policySession,
 		     const TPM2B_DIGEST_t *pcrDigest,
 		     const TPML_PCR_SELECTION_t *pcrs,
 		     TPMS_AUTH_RESPONSE_t *authResponse);
+
+extern TPM_RC_t
+grub_tpm2_policypassword (const TPMI_SH_POLICY_t policySession,
+            const TPMS_AUTH_COMMAND_t* authCommand,
+            TPMS_AUTH_RESPONSE_t *authResponse);
 
 extern TPM_RC_t
 grub_tpm2_readpublic (const TPMI_DH_OBJECT_t objectHandle,

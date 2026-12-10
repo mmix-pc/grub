@@ -21,6 +21,7 @@
 #include <grub/misc.h>
 #include <grub/mm.h>
 
+#include <libtasn1.h>
 #include <tss2_buffer.h>
 
 #include "tpm2key.h"
@@ -39,6 +40,12 @@ asn1_allocate_and_read (asn1_node node, const char *name, void **content, grub_s
     return ASN1_MEM_ERROR;
 
   ret = asn1_read_value (node, name, NULL, &tmpstr_size);
+  if (!tmpstr_size && ret == ASN1_SUCCESS) {
+    *content = NULL;
+    *content_size = 0;
+    return ASN1_SUCCESS;
+  }
+
   if (ret != ASN1_MEM_ERROR)
     return ret;
 
@@ -114,8 +121,6 @@ grub_tpm2key_start_parsing (asn1_node *parsed_tpm2key, void *data, grub_size_t s
   asn1_node tpm2key_asn1 = NULL;
   void *type_oid = NULL;
   grub_size_t type_oid_size = 0;
-  void *empty_auth = NULL;
-  grub_size_t empty_auth_size = 0;
   int tmp_size = 0;
   int ret;
   grub_err_t err;
@@ -157,14 +162,6 @@ grub_tpm2key_start_parsing (asn1_node *parsed_tpm2key, void *data, grub_size_t s
       goto error;
     }
 
-  /* 'emptyAuth' must be 'TRUE' since we don't support password authorization */
-  ret = asn1_allocate_and_read (tpm2key, "emptyAuth", &empty_auth, &empty_auth_size);
-  if (ret != ASN1_SUCCESS || grub_strncmp ("TRUE", empty_auth, empty_auth_size) != 0)
-    {
-      err = grub_error (GRUB_ERR_BAD_ARGUMENT, "emptyAuth not TRUE");
-      goto error;
-    }
-
   /* 'secret' should not be in a sealed key */
   ret = asn1_read_value (tpm2key, "secret", NULL, &tmp_size);
   if (ret != ASN1_ELEMENT_NOT_FOUND)
@@ -179,7 +176,6 @@ grub_tpm2key_start_parsing (asn1_node *parsed_tpm2key, void *data, grub_size_t s
 
  error:
   grub_free (type_oid);
-  grub_free (empty_auth);
 
   return err;
 }
@@ -189,6 +185,36 @@ grub_tpm2key_end_parsing (asn1_node tpm2key)
 {
   asn1_delete_structure (&tpm2key);
   tpm2key = NULL;
+}
+
+grub_err_t
+grub_tpm2key_get_emptyauth (asn1_node tpm2key, bool *emptyAuth) {
+    void *bool_str = NULL;
+    grub_size_t bool_str_size = 0;
+    int ret;
+
+  if (tpm2key == NULL)
+    return grub_error (GRUB_ERR_READ_ERROR, "invalid parent node");
+
+  if (emptyAuth == NULL)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, "NULL pointer detected");
+
+  ret = asn1_allocate_and_read (tpm2key, "emptyAuth", &bool_str, &bool_str_size);
+  if (ret == ASN1_SUCCESS)
+    {
+      if (grub_strncmp ("TRUE", bool_str, bool_str_size) == 0)
+	      *emptyAuth = 1;
+      else
+	      *emptyAuth = 0;
+    }
+  else if (ret == ASN1_ELEMENT_NOT_FOUND)
+    *emptyAuth = 0;
+  else
+    return grub_error (GRUB_ERR_READ_ERROR, "failed to retrieve emptyAuth");
+
+  grub_free (bool_str);
+
+  return GRUB_ERR_NONE;
 }
 
 grub_err_t
