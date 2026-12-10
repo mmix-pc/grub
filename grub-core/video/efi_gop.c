@@ -361,11 +361,19 @@ grub_video_gop_setup (unsigned int width, unsigned int height,
   unsigned long long best_volume = 0;
   unsigned int preferred_width = 0, preferred_height = 0;
   grub_uint8_t *buffer;
+  int limit;
 
+  limit = (mode_type & GRUB_VIDEO_MODE_TYPE_LIMIT) != 0;
   depth = (mode_type & GRUB_VIDEO_MODE_TYPE_DEPTH_MASK)
     >> GRUB_VIDEO_MODE_TYPE_DEPTH_POS;
 
-  if (width == 0 && height == 0)
+  if (limit)
+    {
+      preferred_width = width;
+      preferred_height = height;
+      width = height = 0;
+    }
+  else if (width == 0 && height == 0)
     {
       err = grub_gop_get_preferred_mode (&preferred_width, &preferred_height);
       if (err || preferred_width >= 4096 || preferred_height >= 4096)
@@ -383,7 +391,9 @@ grub_video_gop_setup (unsigned int width, unsigned int height,
       if (bpp && ((width == gop->mode->info->width
 		   && height == gop->mode->info->height)
 		  || (width == 0 && height == 0))
-	  && (depth == bpp || depth == 0))
+	  && (depth == bpp || depth == 0)
+	  && (!limit || (gop->mode->info->height <= preferred_height
+			 && gop->mode->info->width <= preferred_width)))
 	{
 	  grub_dprintf ("video", "GOP: keeping mode %d\n", gop->mode->mode);
 	  best_mode = gop->mode->mode;
@@ -410,8 +420,9 @@ grub_video_gop_setup (unsigned int width, unsigned int height,
 	  grub_dprintf ("video", "GOP: mode %d: %dx%d\n", mode, info->width,
 			info->height);
 
-	  if (preferred_width && (info->width > preferred_width
-				  || info->height > preferred_height))
+	  if ((limit || preferred_width)
+	      && (info->width > preferred_width
+		  || info->height > preferred_height))
 	    {
 	      grub_dprintf ("video", "GOP: mode %d: too large\n", mode);
 	      continue;
@@ -594,6 +605,7 @@ static struct grub_video_adapter grub_video_gop_adapter =
   {
     .name = "EFI GOP driver",
     .id = GRUB_VIDEO_DRIVER_EFI_GOP,
+    .capabilities = GRUB_VIDEO_CAPABILITIES_LIMIT,
 
     .prio = GRUB_VIDEO_ADAPTER_PRIO_FIRMWARE,
 

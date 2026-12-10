@@ -73,6 +73,12 @@ typedef enum grub_video_mode_type
     GRUB_VIDEO_MODE_TYPE_NONCHAIN4        = 0x00080000,
     GRUB_VIDEO_MODE_TYPE_CGA              = 0x00100000,
     GRUB_VIDEO_MODE_TYPE_INFO_MASK        = 0x00FF0000,
+
+    /*
+     * Hint to the driver that the resolution should be limited.
+     * The width/height parameters carry the limit.
+     */
+    GRUB_VIDEO_MODE_TYPE_LIMIT            = 0x01000000,
   } grub_video_mode_type_t;
 
 /* The basic render target representing the whole display.  This always
@@ -308,6 +314,11 @@ typedef enum grub_video_area_status
     GRUB_VIDEO_AREA_ENABLED
   } grub_video_area_status_t;
 
+typedef enum grub_video_capabilities
+  {
+    GRUB_VIDEO_CAPABILITIES_LIMIT = 1 << 0
+  } grub_video_capabilities_t;
+
 struct grub_video_adapter
 {
   /* The next video adapter.  */
@@ -317,6 +328,7 @@ struct grub_video_adapter
   /* The video adapter name.  */
   const char *name;
   grub_video_driver_id_t id;
+  grub_video_capabilities_t capabilities;
 
   grub_video_adapter_prio_t prio;
 
