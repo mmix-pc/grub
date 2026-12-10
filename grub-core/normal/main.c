@@ -477,6 +477,9 @@ grub_cmdline_run (int nested, int force_auth)
       return;
     }
 
+  if (grub_normal_exit_level)
+    return;
+
   grub_normal_reader_init (nested);
 
   while (1)
