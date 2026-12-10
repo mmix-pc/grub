@@ -64,6 +64,9 @@
 /* We don't need YY_INPUT, as we rely on yy_scan_strings */
 #define YY_INPUT(buf,res,max) do { res = 0; } while (0)
 
+/* flex >= 2.6.9 defaults to BUFSIZ, which posix_wrap does not provide */
+#define YY_READ_BUF_SIZE 8192
+
 /* forward declarations */
 static int grub_lexer_unput (const char *input, yyscan_t yyscanner);
 static int grub_lexer_resplit (const char *input, yyscan_t yyscanner);
