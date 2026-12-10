@@ -2717,6 +2717,10 @@ AC_ARG_ENABLE([rust],
 	      [AS_HELP_STRING([--enable-rust],
                              [build GRUB modules written in Rust (default=no)])],
 	      [], [enable_rust=no])
+AC_ARG_ENABLE([rust-panic],
+	      [AS_HELP_STRING([--enable-rust-panic],
+                             [do not fail the build if a panic is reachable in a Rust module, for development only (default=no)])],
+	      [], [enable_rust_panic=no])
 AC_ARG_VAR([RUSTC], [Rust compiler used for Rust modules])
 AC_ARG_WITH([rust-src],
 	    AS_HELP_STRING([--with-rust-src=DIR],
@@ -2980,6 +2984,9 @@ fi
 if test x"$enable_werror" != xno ; then
   RUST_WERROR="-D warnings"
 fi
+# Rust modules must not be able to panic, the build checks it (see
+# conf/rust-check-panic.sh).  --enable-rust-panic turns the check off, e.g.
+# while developing a module.
 RUST_LIB_SRC="$rust_lib_src"
 AC_SUBST([RUST_LIB_SRC])
 AC_SUBST([RUST_TARGET])
@@ -3105,6 +3112,7 @@ AM_CONDITIONAL([COND_HAVE_PCI], [test "x$have_pci" = xy])
 AM_CONDITIONAL([COND_FUZZING], [test x"$enable_fuzzing" = xyes])
 AM_CONDITIONAL([COND_RUST], [test x$enable_rust = xyes])
 AM_CONDITIONAL([COND_RUST_UTIL], [test x$enable_rust_util = xyes])
+AM_CONDITIONAL([COND_RUST_ALLOW_PANIC], [test x$enable_rust_panic = xyes])
 
 test "x$prefix" = xNONE && prefix="$ac_default_prefix"
 test "x$exec_prefix" = xNONE && exec_prefix="${prefix}"
@@ -3268,7 +3276,11 @@ else
 echo "With fortify source: No"
 fi
 if test x"$enable_rust" = xyes ; then
+if test x"$enable_rust_panic" = xyes ; then
+echo "With Rust modules: Yes (${rust_target_spec:-$RUST_TARGET}, panics allowed)"
+else
 echo "With Rust modules: Yes (${rust_target_spec:-$RUST_TARGET})"
+fi
 else
 echo "With Rust modules: No ($rust_target_excuse)"
 fi

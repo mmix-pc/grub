@@ -401,9 +401,24 @@ messages are truncated.
 @node Rust Panics
 @subsection Panics
 
-Rust code must not panic.  Modules are built with @option{-C panic=abort}
-and there is no unwinding: a panic calls @code{grub_fatal}, which stops GRUB@.
-A failure must be reported as an error instead, in particular when handling
+Rust modules cannot panic: the build fails if a panic is reachable in a
+module.  Modules are built with @option{-C panic=abort} and there is no
+unwinding, so a panic could not be turned into an error.  With link time
+optimization and @option{--gc-sections}, the panic handler, which calls
+@code{grub_fatal}, is only linked into a module if a panic is reachable.
+@file{conf/rust-check-panic.sh} then recovers the call graph of the module
+from its relocations, and fails the build if any function other than the
+panic machinery of @samp{core} (e.g.@: @code{core::panicking::panic_bounds_check}
+for an index out of bounds) calls into it.  The error message lists these
+functions.
+
+The only exceptions are the integer formatting functions of @samp{core}.
+Their bounds checks cannot fail, since the digits are written into a buffer
+sized for the largest number, but whether the optimizer removes them depends
+on the versions of rustc and of LLVM.
+
+Code must be written so that the compiler can see that it cannot panic.
+Failures must be reported as errors instead, in particular when handling
 untrusted data:
 
 @itemize
@@ -425,12 +440,13 @@ Use @code{try_from} instead of @code{as} for narrowing conversions of
 untrusted values: @code{as} silently truncates.
 @end itemize
 
-If no panic is reachable in a module, the panic handler is not linked in, so
-the following command printing nothing shows that a module cannot panic:
-
-@example
-nm grub-core/hello_rust.mod | grep grub_fatal
-@end example
+A panic which the optimizer cannot rule out also fails the build, even if it
+cannot happen in practice: the code then has to be changed, e.g.@: to use
+@code{get} with a check the compiler understands.  While developing a
+module, configuring with @option{--enable-rust-panic} skips the check, so
+that a panic calls @code{grub_fatal} instead of failing the build; this must
+not be used for builds which are shipped.  The host tools are not checked,
+since they are built for another target.
 
 @node Rust Memory Allocation
 @subsection Memory Allocation
@@ -1847,9 +1863,9 @@ an ordinary GRUB module: the module format, the loader, the module verifier
 and the generated lists such as @file{command.lst} work as for C modules.
 
 Rust code in GRUB reports errors with @code{grub::Error}, the equivalent of
-@code{grub_error}; must not panic (a panic calls @code{grub_fatal}); and can
-only allocate memory with fallible functions, since out of memory conditions
-are errors to be handled, like in C.
+@code{grub_error}; cannot panic (the build fails if a panic is reachable);
+and can only allocate memory with fallible functions, since out of memory
+conditions are errors to be handled, like in C.
 
 Rust code can also be linked into the host tools, e.g. a file system driver
 into @command{grub-fstest}, by listing the crate with @code{rust} in a library

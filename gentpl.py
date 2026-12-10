@@ -712,9 +712,10 @@ def is_platform_independent(defn):
 #   .grub_markers section, which is extracted into <name>.rust.markers and
 #   removed from the object.
 #
-# All other symbols are made local.  RUST_CHECK, if not empty, checks the
-# object, and RUST_OBJCOPY_FLAGS are additional options for objcopy, both
-# set by configure for some CPUs.  Such modules are only built when Rust is
+# All other symbols are made local.  RUST_PANIC_CHECK fails if a panic is
+# reachable in the object (see grub-core/rust/grub/panic.rs).  RUST_CHECK, if
+# not empty, checks the object, and RUST_OBJCOPY_FLAGS are additional options
+# for objcopy, both set by configure for some CPUs.  Such modules are only built when Rust is
 # enabled (COND_RUST).
 #
 # The same crates can be linked into the libraries of the host tools, e.g. to
@@ -770,6 +771,7 @@ def rust_crate_rules(name, crate, base, first):
            "\t$(RUST_LINK_R) -Wl,--gc-sections" +
            " -Wl,-u,grub_rust_module_init -Wl,-u,grub_rust_module_fini $(RUST_LINK_BUILTIN)" +
            " -o $@.tmp " + name + ".rust.a\n" +
+           "\t$(RUST_PANIC_CHECK) $@.tmp\n" +
            "\t$(RUST_CHECK) $@.tmp\n" +
            # Empty if the crate defines no commands.
            "\t$(RUST_OBJCOPY) -O binary --only-section=.grub_markers" +

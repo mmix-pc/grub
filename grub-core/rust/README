@@ -137,11 +137,21 @@ Rules for Rust code in GRUB:
   Both format into fixed buffers without allocating; long messages are
   truncated.
 
-* Do not panic.  There is no unwinding (-C panic=abort); a panic calls
-  grub_fatal().  Use get() instead of indexing, checked_*() arithmetic and `?`
-  instead of unwrap() when handling untrusted data.  If no panic is reachable
-  in a module, the panic handler is not linked in at all: `nm` showing no
-  reference to grub_fatal in a .mod file proves the module cannot panic.
+* Modules cannot panic: the build fails if a panic is reachable.  There is
+  no unwinding (-C panic=abort), so a panic could not be turned into an
+  error.  With LTO and --gc-sections, the panic handler (which calls
+  grub_fatal()) is only linked in if a panic is reachable.  Then
+  conf/rust-check-panic.sh recovers the call graph from the relocations of
+  the module and fails the build if any function other than the panic
+  machinery of core calls into it, listing those functions.  The only
+  exceptions are the integer formatting functions of core: their bounds
+  checks cannot fail, but whether the optimizer removes them depends on the
+  versions of rustc and LLVM.  Use get() instead of indexing, checked_*()
+  arithmetic, checked_div() unless the divisor is known not to be zero, and
+  `?` instead of unwrap(), so that the compiler can see that the code cannot
+  panic.  configure --enable-rust-panic skips the check, for development
+  only.  The host tools are not checked, since they are built for another
+  target.
 
 * Allocation is fallible.  The alloc crate is built without infallible
   allocation (no_global_oom_handling): Vec::push() and Box::new() do not
@@ -207,6 +217,9 @@ Build (conf/Makefile.rust, gentpl.py):
      grub_mod_fini, which the module loader calls,
    - makes every symbol local, except grub_<module>_init/fini on emu and for
      the host tools (see below).
+
+   Before that, conf/rust-check-panic.sh checks that no panic is reachable in
+   the object (see the rules above).
 
    The license is in the .module_license section, like for C modules.
 

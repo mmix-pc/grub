@@ -6,17 +6,20 @@
 //! Panic handler.
 //!
 //! Rust code is built with `-C panic=abort`: there is no unwinding, so a panic
-//! cannot be turned into an error returned to C.  A panic means a bug in the
-//! Rust code (e.g. an out of bounds index which the code was supposed to
-//! check), and is treated like a failed assertion in C: grub_fatal().
+//! cannot be turned into an error returned to C.  Rust modules must therefore
+//! not be able to panic at all, and the build enforces it: modules are built
+//! with LTO and linked with `--gc-sections`, so this handler is only kept if a
+//! panic is reachable, and conf/rust-check-panic.sh then fails the build
+//! unless the panic is one of the few in core which are known to be
+//! unreachable.  Code must be written so that the compiler can see that it
+//! cannot panic: use `get()` instead of indexing, `checked_*()` arithmetic,
+//! `?` instead of `unwrap()`.
 //!
-//! Code processing untrusted data, like file system drivers, should be written
-//! so that it cannot panic: use `get()` instead of indexing, `checked_*()`
-//! arithmetic, `?` instead of `unwrap()`.  With LTO, if no panic is reachable,
-//! this handler is not even linked into the module.
-//!
-//! The message is printed without `core::fmt` to keep modules small: only
-//! the location and static messages (`panic!("literal")`) are shown.
+//! If a panic happens anyway, i.e. with `--enable-rust-panic`, in the host
+//! tools (which are not checked), or because of a bug in core, it is treated
+//! like a failed assertion in C: grub_fatal().  The message is printed without
+//! `core::fmt` to keep the code small: only the location and static messages
+//! (`panic!("literal")`) are shown.
 
 use core::panic::PanicInfo;
 

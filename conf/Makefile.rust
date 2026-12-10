@@ -10,6 +10,7 @@
 #   RUST_CFG           --cfg flags describing the platform to the grub crate
 #   RUST_LINK_R        command linking objects with -r
 #   RUST_OBJCOPY       objcopy for that target
+#   RUST_PANIC_CHECK   command failing if a panic is reachable in an object
 #
 # The Rust "core", "compiler_builtins" and "alloc" crates are built from
 # source, once per build directory, with the code model and ABI of the C code

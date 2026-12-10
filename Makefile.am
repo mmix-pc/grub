@@ -35,6 +35,9 @@ RUST_LINK_R = $(CC) $(LDFLAGS) -nostdlib -r
 RUST_OBJCOPY = $(OBJCOPY)
 RUST_OBJCOPY_FLAGS =
 RUST_CHECK = :
+# Only modules are checked for reachable panics, see conf/rust-check-panic.sh:
+# the host tools are built for another target.
+RUST_PANIC_CHECK = :
 RUST_CRATE_FLAGS =
 # The host tools call grub_<module>_init (), see geninit.sh.
 RUST_LINK_BUILTIN = -Wl,-u,grub_rust_module_init_builtin -Wl,-u,grub_rust_module_fini_builtin

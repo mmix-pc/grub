@@ -20,8 +20,8 @@
 //! A module is written entirely in Rust: [`module!`] provides the license and
 //! the entry points, [`command!`] the entries of command.lst.
 //!
-//! The crate is intentionally free of panics: if the code of a module cannot
-//! panic, no panic handling code ends up in the module.
+//! The crate is intentionally free of panics: modules must not be able to
+//! panic, and the build fails if one can (see conf/rust-check-panic.sh).
 
 #![no_std]
 // Only stable language and library features are used, so that the code keeps

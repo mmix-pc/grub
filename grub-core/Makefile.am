@@ -78,6 +78,11 @@ RUST_LINK_R = $(TARGET_CC) $(TARGET_CFLAGS) $(CFLAGS_MODULE) $(TARGET_LDFLAGS) $
 RUST_OBJCOPY = $(TARGET_OBJCOPY)
 RUST_OBJCOPY_FLAGS = $(RUST_TARGET_OBJCOPY_FLAGS)
 RUST_CHECK = $(RUST_TARGET_CHECK)
+if COND_RUST_ALLOW_PANIC
+RUST_PANIC_CHECK = :
+else
+RUST_PANIC_CHECK = $(SHELL) $(top_srcdir)/conf/rust-check-panic.sh $(TARGET_NM) $(TARGET_OBJDUMP)
+endif
 RUST_CRATE_FLAGS = $(RUST_TARGET_CRATE_FLAGS)
 # grub-emu has all modules built in and calls grub_<module>_init (), see
 # genemuinit.sh.
