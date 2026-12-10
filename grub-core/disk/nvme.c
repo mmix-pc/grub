@@ -43,6 +43,12 @@ GRUB_MOD_LICENSE ("GPLv3+");
 #define NVME_SQ_ENTRY_SIZE 64
 #define NVME_CQ_ENTRY_SIZE 16
 
+#define NVME_IDENT_CTRL_MDTS	77
+#define NVME_MDTS_MAX		20
+#define NVME_MAX_SECTORS	512
+/* The largest LBA data size the generic disk layer can handle, see grub_disk_open(). */
+#define NVME_MAX_LOG_SECTOR_SIZE (GRUB_DISK_CACHE_BITS + GRUB_DISK_SECTOR_BITS)
+
 struct grub_nvme_mmio_reg
 {
   /*  0 */ grub_uint64_t cap;
@@ -84,6 +90,7 @@ struct grub_nvme_device
   struct grub_pci_dma_chunk *ident_buffer;
   grub_uint64_t total_sectors;
   int num, log_sector_size;
+  grub_uint32_t max_sectors_per_transfer;
 
   struct {
     volatile void *base;
@@ -255,7 +262,32 @@ static int identify (struct grub_nvme_device *nvme)
     grub_dprintf ("nvme", "NVMe ERROR: Failed to allocate ident buffer.\n");
     return -1;
   }
-  grub_memset ((void *) grub_dma_get_virt (nvme->ident_buffer), 0, 0x1000);
+  volatile grub_uint8_t *ident_data = grub_dma_get_virt (nvme->ident_buffer);
+  grub_memset ((void *) ident_data, 0, 0x1000);
+
+  /*
+   * Identify Controller (CNS=0x01) first, so we learn the Maximum
+   * Data Transfer Size (MDTS) the controller supports before we ever
+   * issue a read/write.
+   */
+  const struct nvme_s_queue_entry ctrl_e = {
+    .dw[0]  = grub_cpu_to_le32_compile_time (0x06),
+    .dw[6]  = grub_cpu_to_le32 (grub_dma_get_phys (nvme->ident_buffer)),
+    .dw[10] = grub_cpu_to_le32_compile_time (0x01),
+  };
+
+  int res = nvme_cmd (nvme, NVME_ADMIN_QUEUE, &ctrl_e);
+  if (res)
+    {
+      grub_dprintf ("nvme", "NVMe ERROR: nvme_cmd (identify controller) "
+		    "returned with %i.\n", res);
+      return res;
+    }
+
+  grub_uint8_t mdts = ident_data[NVME_IDENT_CTRL_MDTS];
+  if (mdts > NVME_MDTS_MAX)
+    mdts = NVME_MDTS_MAX;
+  grub_memset ((void *) ident_data, 0, 0x1000);
 
   const struct nvme_s_queue_entry e = {
     .dw[0]  = grub_cpu_to_le32_compile_time (0x06),
@@ -265,20 +297,56 @@ static int identify (struct grub_nvme_device *nvme)
     .dw[10] = 0x00,
   };
 
-  int res = nvme_cmd (nvme, NVME_ADMIN_QUEUE, &e);
+  res = nvme_cmd (nvme, NVME_ADMIN_QUEUE, &e);
   if (res)
     {
       grub_dprintf ("nvme", "NVMe ERROR: nvme_cmd returned with %i.\n", res);
-      grub_memset ((void *) grub_dma_get_virt (nvme->ident_buffer), 0, 0x1000);
+      grub_memset ((void *) ident_data, 0, 0x1000);
       return res;
     }
 
-  struct nvme_ident_block *nvme_ident = (void *) grub_dma_get_virt (nvme->ident_buffer);
+  struct nvme_ident_block *nvme_ident = (void *) ident_data;
   nvme->total_sectors = grub_le_to_cpu64 (nvme_ident->nsze);
   int selected_lbaf = nvme_ident->flbas & 0xf;
   nvme->log_sector_size = (grub_le_to_cpu32 (nvme_ident->lbaf[selected_lbaf]) >> 16) & 0xff;
 
-  grub_dprintf ("nvme", "Detected disk with %lld sectors of 2^%d bytes each\n", (long long) nvme->total_sectors, nvme->log_sector_size);
+  if (nvme->log_sector_size < GRUB_DISK_SECTOR_BITS ||
+      nvme->log_sector_size > NVME_MAX_LOG_SECTOR_SIZE)
+    {
+      grub_dprintf ("nvme", "NVMe ERROR: Unsupported LBA data size of "
+		    "2^%d bytes.\n", nvme->log_sector_size);
+      return -1;
+    }
+
+  nvme->max_sectors_per_transfer = NVME_MAX_SECTORS;
+  if (mdts != 0)
+    {
+      grub_uint64_t mdts_sectors = (0x1000ULL << mdts) >> nvme->log_sector_size;
+
+      if (mdts_sectors < nvme->max_sectors_per_transfer)
+	nvme->max_sectors_per_transfer = mdts_sectors;
+    }
+
+  /*
+   * The generic disk layer may issue requests of a full cache block
+   * (GRUB_DISK_CACHE_SIZE sectors of GRUB_DISK_SECTOR_SIZE bytes).
+   * Reject controllers that cannot handle at least one such request.
+   */
+  grub_uint32_t min_sectors =
+    GRUB_DISK_CACHE_SIZE >> (nvme->log_sector_size - GRUB_DISK_SECTOR_BITS);
+
+  if (nvme->max_sectors_per_transfer < min_sectors)
+    {
+      grub_dprintf ("nvme", "NVMe ERROR: MDTS=%d allows only %u sectors, "
+		    "but at least %u are required.\n",
+		    mdts, nvme->max_sectors_per_transfer, min_sectors);
+      return -1;
+    }
+
+  grub_dprintf ("nvme", "Detected disk with %lld sectors of 2^%d bytes each, "
+		"MDTS=%d, max request size %u sectors\n",
+		(long long) nvme->total_sectors, nvme->log_sector_size,
+		mdts, nvme->max_sectors_per_transfer);
 
   return 0;
 }
@@ -578,8 +646,16 @@ grub_nvme_open (const char *name, grub_disk_t disk)
 
 	disk->total_sectors = dev->total_sectors;
 
-	grub_disk_set_max_agglomerate (disk, 512 >> (GRUB_DISK_CACHE_BITS + GRUB_DISK_SECTOR_BITS
-						      - dev->log_sector_size));
+	/*
+	 * identify() rejects controllers that cannot handle a full cache
+	 * block, so this shift always yields at least 1.
+	 */
+	unsigned int agglomerate_shift =
+	  GRUB_DISK_CACHE_BITS + GRUB_DISK_SECTOR_BITS - dev->log_sector_size;
+	unsigned int max_agglomerate =
+	  dev->max_sectors_per_transfer >> agglomerate_shift;
+
+	grub_disk_set_max_agglomerate (disk, max_agglomerate);
 
 	disk->log_sector_size = dev->log_sector_size;
 	disk->id = (devnum << 8) | namespace;
@@ -605,8 +681,8 @@ nvme_readwrite (struct grub_nvme_device *dev, int namespace,
   if (size == 0)
     return 0;
 
-  if (size > 512)
-    return grub_error (GRUB_ERR_BAD_ARGUMENT, "overlong nvme read");
+  if (size > dev->max_sectors_per_transfer)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, "overlong nvme request");
 
   /* This assumes virt == phys which is true on platforms where we support nvme.  */
   /* FIXME: perform proper address translation before enabling for other platforms.  */
