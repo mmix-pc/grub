@@ -97,6 +97,12 @@
 #  define GRUB_STACK_PROTECTOR_INIT @GRUB_STACK_PROTECTOR_INIT@
 
 #  define RE_ENABLE_I18N 1
+/*
+ * Keep gnulib's regex on <wchar.h>/<wctype.h>, which posix_wrap provides,
+ * rather than <uchar.h>, which it would otherwise include_next and which
+ * does not exist in our -nostdinc target builds.
+ */
+#  define _REGEX_AVOID_UCHAR_H 1
 
 #  define _GNU_SOURCE 1
 
@@ -143,6 +149,29 @@
 #    define _GL_INLINE inline
 #    define _GL_UNUSED_LABEL _GL_ATTRIBUTE_UNUSED
 
+/* gnulib headers refuse to build unless config.h has been included. */
+#    define _GL_CONFIG_H_INCLUDED 1
+
+/*
+ * GCC uses C99 inline semantics here, so this emits the one external
+ * definition.  Only safe because each gnulib source that uses it (e.g.
+ * base64.c) is built into a single module; otherwise the external
+ * definitions would clash between modules.
+ */
+#    define _GL_EXTERN_INLINE extern inline
+
+/*
+ * gnulib uses the C23 single-argument static_assert and expects config.h
+ * to provide it.  Clang warns about a single-argument _Static_assert before
+ * C23, so supply a message when one is missing, as gnulib's verify.h does.
+ */
+#    define _GL_SA1(a1) _Static_assert ((a1), "static assertion failed")
+#    define _GL_SA2 _Static_assert
+#    define _GL_SA3 _Static_assert
+#    define _GL_SA_PICK(x1, x2, x3, x4, ...) x4
+#    define static_assert(...) \
+       _GL_SA_PICK (__VA_ARGS__, _GL_SA3, _GL_SA2, _GL_SA1) (__VA_ARGS__)
+
 /* We can't use __has_attribute for these because gcc-5.1 is too old for
  * that.  Everything above is present in that version, though. */
 #    if __GNUC__ >= 7
@@ -154,6 +183,8 @@
 #    ifndef ASM_FILE
 typedef __INT_FAST32_TYPE__ int_fast32_t;
 typedef __UINT_FAST32_TYPE__ uint_fast32_t;
+/* gnulib headers use bool without including <stdbool.h> themselves. */
+#      include <stdbool.h>
 #    endif
 
 /* Ensure ialloc nests static/non-static inline properly. */

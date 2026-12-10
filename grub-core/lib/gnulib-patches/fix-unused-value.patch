@@ -1,9 +1,9 @@
---- a/lib/regexec.c	2020-10-21 14:25:35.310195912 +0000
-+++ b/lib/regexec.c	2020-10-21 14:32:07.961765604 +0000
-@@ -807,7 +807,11 @@
- 		    break;
- 		  if (__glibc_unlikely (err != REG_NOMATCH))
+--- a/lib/regexec.c
++++ b/lib/regexec.c
+@@ -830,7 +830,11 @@
  		    goto free_return;
+ 		  re_free (save_state_log);
+ 		  save_state_log = NULL;
 +#ifdef DEBUG
 +		  /* Only used for assertion below when DEBUG is set, otherwise
 +		     it will be over-written when we loop around.  */

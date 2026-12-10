@@ -46,9 +46,23 @@ grub_script.yy.c: grub_script.yy.h
 CLEANFILES += grub_script.yy.c grub_script.yy.h
 
 # For libgrub.a
-libgrub.pp: config-util.h grub_script.tab.h grub_script.yy.h $(libgrubmods_a_SOURCES) $(libgrubkern_a_SOURCES)
-	$(CPP) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libgrubmods_a_CPPFLAGS) $(libgrubkern_a_CPPFLAGS) $(CPPFLAGS) \
+#
+# Preprocess each library's sources with that library's own flags, as they
+# are when compiled: the include paths differ, and the vendored zstd sources
+# in libgrubmods include libc headers before config.h, so they must not see
+# the gnulib replacement headers that libgrubkern's flags put first.
+libgrubkern.pp: config-util.h grub_script.tab.h grub_script.yy.h $(libgrubkern_a_SOURCES)
+	$(CPP) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libgrubkern_a_CPPFLAGS) $(CPPFLAGS) \
 	  -D'GRUB_MOD_INIT(x)=@MARKER@x@' $^ > $@ || (rm -f $@; exit 1)
+CLEANFILES += libgrubkern.pp
+
+libgrubmods.pp: config-util.h grub_script.tab.h grub_script.yy.h $(libgrubmods_a_SOURCES)
+	$(CPP) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libgrubmods_a_CPPFLAGS) $(CPPFLAGS) \
+	  -D'GRUB_MOD_INIT(x)=@MARKER@x@' $^ > $@ || (rm -f $@; exit 1)
+CLEANFILES += libgrubmods.pp
+
+libgrub.pp: libgrubmods.pp libgrubkern.pp
+	cat $^ > $@ || (rm -f $@; exit 1)
 CLEANFILES += libgrub.pp
 
 libgrub_a_init.lst: libgrub.pp

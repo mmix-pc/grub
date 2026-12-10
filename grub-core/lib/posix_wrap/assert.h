@@ -16,6 +16,17 @@
  *  along with GRUB.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#if defined (GRUB_UTIL) || !defined (GRUB_MACHINE)
+/*
+ * These builds include gnulib's config-util.h, whose static_assert shim
+ * includes <assert.h> while <grub/symbol.h> is still being read, so this
+ * must not pull in GRUB headers. Use the C library's assert instead. This
+ * is deliberately outside the include guard: the shim undefines assert,
+ * and a later #include <assert.h> has to define it again.
+ */
+#include_next <assert.h>
+#else
+
 #ifndef GRUB_POSIX_ASSERT_H
 #define GRUB_POSIX_ASSERT_H	1
 
@@ -29,5 +40,7 @@ assert_real (const char *file, int line, int cond)
   if (!cond)
     grub_printf ("Assertion failed at %s:%d\n", file, line);
 }
+
+#endif
 
 #endif
