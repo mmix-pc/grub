@@ -27,6 +27,7 @@
 #include <grub/emu/misc.h>
 #include <grub/emu/hostdisk.h>
 #include <grub/emu/getroot.h>
+#include <grub/file.h>
 #include <grub/misc.h>
 #include <grub/i18n.h>
 #include <grub/list.h>
@@ -258,6 +259,240 @@ grub_util_is_regular (const char *path)
 
   return S_ISREG (st.st_mode);
 }
+
+/*
+ * Size of the chunks grub_util_spool_file() copies in: a multiple of
+ * GRUB's disk cache unit (GRUB_DISK_SECTOR_SIZE << GRUB_DISK_CACHE_BITS).
+ */
+#define SPOOL_CHUNK_SIZE (64 * 1024)
+
+/*
+ * Spool FILE to a temporary host file (kexec(8) needs a host path even
+ * for files only GRUB can read); caller unlinks and frees the result.
+ */
+char *
+grub_util_spool_file (grub_file_t file)
+{
+  char *tmpl;
+  int fd;
+  char *buf = NULL;
+  grub_ssize_t n;
+
+  tmpl = grub_xasprintf ("/tmp/grub-kexec-XXXXXX");
+  if (!tmpl)
+    return NULL;
+
+  fd = mkstemp (tmpl);
+  if (fd < 0)
+    {
+      grub_free (tmpl);
+      return NULL;
+    }
+
+  buf = grub_malloc (SPOOL_CHUNK_SIZE);
+  if (!buf)
+    goto fail;
+
+  while ((n = grub_file_read (file, buf, SPOOL_CHUNK_SIZE)) > 0)
+    {
+      grub_size_t off = 0;
+
+      while (off < (grub_size_t) n)
+	{
+	  ssize_t w = write (fd, buf + off, n - off);
+
+	  if (w < 0)
+	    goto fail;
+	  off += w;
+	}
+    }
+
+  if (n < 0)
+    goto fail;
+
+  grub_free (buf);
+  close (fd);
+  return tmpl;
+
+ fail:
+  if (buf)
+    grub_free (buf);
+  close (fd);
+  unlink (tmpl);
+  grub_free (tmpl);
+  return NULL;
+}
+
+/* Unlink a temporary file created by grub_util_spool_file(). */
+void
+grub_util_spool_unlink (const char *path)
+{
+  if (path)
+    unlink (path);
+}
+
+/* Decode the octal escapes (\040 etc.) used in /proc/self/mounts, in place. */
+static void
+decode_mounts_escapes (char *s)
+{
+  char *r = s, *w = s;
+
+  while (*r)
+    {
+      if (r[0] == '\\' && r[1] == '0'
+	  && r[2] >= '0' && r[2] <= '7'
+	  && r[3] >= '0' && r[3] <= '7')
+	{
+	  *w++ = (r[2] - '0') * 8 + (r[3] - '0');
+	  r += 4;
+	  continue;
+	}
+      *w++ = *r++;
+    }
+  *w = '\0';
+}
+
+/*
+ * If the device of FILE is mounted on the host, return the path of FILE
+ * in that mount, e.g. (hd0,msdos1)/vmlinuz -> /boot/vmlinuz, else NULL.
+ */
+char *
+grub_util_mounted_path (grub_file_t file, const char *grub_path)
+{
+  grub_disk_t disk;
+  const char *osdev;
+  const char *fs_path;
+  char *partnode = NULL;
+  char *ret = NULL;
+  struct stat stpart, stsrc;
+  FILE *fp;
+  char *line = NULL;
+  size_t cap = 0;
+  ssize_t len;
+
+  if (!file->device || !file->device->disk)
+    return NULL;
+
+  disk = file->device->disk;
+
+  /*
+   * Only whole-disk host devices from the device map; this excludes
+   * hostfs, memdisk, cryptodisks, disk filters and loopbacks.
+   */
+  osdev = grub_util_biosdisk_get_osdev (disk);
+  if (!osdev)
+    {
+      grub_dprintf ("linux", "kexec: mount check: disk %s has no osdev\n",
+		    disk->name);
+      return NULL;
+    }
+
+  if (disk->partition)
+    {
+      grub_size_t osdevlen;
+      const char *sep = "";
+
+      /*
+       * Nested partition maps (e.g. BSD inside MSDOS) have no
+       * straightforward host device node.
+       */
+      if (disk->partition->parent)
+	return NULL;
+
+      /* /dev/vda1, /dev/sda3, /dev/nvme0n1p1, ... */
+      osdevlen = grub_strlen (osdev);
+      if (osdevlen > 0 && grub_isdigit (osdev[osdevlen - 1]))
+	sep = "p";
+      partnode = grub_xasprintf ("%s%s%u", osdev, sep,
+				 disk->partition->number + 1);
+      if (!partnode)
+	return NULL;
+    }
+  else
+    partnode = grub_strdup (osdev);
+
+  if (stat (partnode, &stpart) < 0 || ! S_ISBLK (stpart.st_mode))
+    {
+      grub_dprintf ("linux", "kexec: mount check: %s is not a block device\n",
+		    partnode);
+      goto out;
+    }
+
+  /* The filesystem-relative path of FILE. */
+  fs_path = grub_path;
+  if (fs_path[0] == '(')
+    {
+      fs_path = grub_strchr (fs_path, ')');
+      if (!fs_path)
+	goto out;
+      fs_path++;
+    }
+
+  /* Find a mount point of the partition on the host. */
+  fp = grub_util_fopen ("/proc/self/mounts", "r");
+  if (! fp)
+    {
+      grub_dprintf ("linux", "kexec: mount check: cannot open /proc/self/mounts\n");
+      goto out;
+    }
+
+  while ((len = getline (&line, &cap, fp)) >= 0)
+    {
+      char *src, *dst, *rest;
+      char *candidate;
+      struct stat stcand;
+
+      (void) len;
+
+      /* <src> <mountpoint> <type> <options> ... */
+      src = line;
+      dst = grub_strchr (src, ' ');
+      if (!dst)
+	continue;
+      *dst++ = '\0';
+      rest = grub_strchr (dst, ' ');
+      if (!rest)
+	continue;
+      *rest = '\0';
+
+      decode_mounts_escapes (dst);
+
+      if (src[0] != '/')
+	continue;
+      if (stat (src, &stsrc) < 0 || ! S_ISBLK (stsrc.st_mode))
+	continue;
+      if (stsrc.st_rdev != stpart.st_rdev)
+	continue;
+
+      grub_dprintf ("linux", "kexec: mount check: %s mounted at %s\n",
+		    partnode, dst);
+
+      /* This mount is on our partition; check the file is there. */
+      candidate = grub_xasprintf ("%s%s", dst, fs_path);
+      if (!candidate)
+	break;
+
+      if (stat (candidate, &stcand) == 0 && S_ISREG (stcand.st_mode)
+	  && (grub_off_t) stcand.st_size == grub_file_size (file))
+	{
+	  ret = candidate;
+	  break;
+	}
+
+      grub_dprintf ("linux", "kexec: mount check: %s: not found in %s\n",
+		    fs_path, dst);
+      grub_free (candidate);
+    }
+
+  grub_free (line);
+  fclose (fp);
+
+ out:
+  grub_free (partnode);
+  return ret;
+}
+
+
 
 grub_uint32_t
 grub_util_get_mtime (const char *path)

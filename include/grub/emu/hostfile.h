@@ -32,6 +32,18 @@ grub_util_is_special_file (const char *path);
 int
 EXPORT_FUNC(grub_util_is_regular) (const char *path);
 
+struct grub_file;
+
+char *
+EXPORT_FUNC(grub_util_spool_file) (struct grub_file *file);
+void
+EXPORT_FUNC(grub_util_spool_unlink) (const char *path);
+const char *
+EXPORT_FUNC(grub_util_hostfs_path) (struct grub_file *file);
+char *
+EXPORT_FUNC(grub_util_mounted_path) (struct grub_file *file,
+				     const char *grub_path);
+
 char *
 grub_util_path_concat (size_t n, ...);
 char *

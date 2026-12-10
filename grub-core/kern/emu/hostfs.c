@@ -187,6 +187,22 @@ static struct grub_fs grub_hostfs_fs =
     .next = 0
   };
 
+/*
+ * If FILE was opened through hostfs, return its host path, owned by
+ * FILE and valid until grub_file_close(); NULL otherwise.
+ */
+const char *
+grub_util_hostfs_path (grub_file_t file)
+{
+  struct grub_hostfs_data *data;
+
+  if (file->fs != &grub_hostfs_fs)
+    return NULL;
+
+  data = file->data;
+  return data->filename;
+}
+
 
 
 GRUB_MOD_INIT(hostfs)

@@ -20,6 +20,7 @@
 #include <grub/dl.h>
 #include <grub/command.h>
 #include <grub/time.h>
+#include <grub/file.h>
 
 #include <grub/emu/exec.h>
 #include <grub/emu/hostfile.h>
@@ -29,22 +30,140 @@ GRUB_MOD_LICENSE ("GPLv3+");
 
 static grub_dl_t my_mod;
 
-static char *kernel_path;
-static char *initrd_path;
 static char *boot_cmdline;
+
+/*
+ * A kernel or initrd resolved to a host path for kexec(8); PATH is
+ * owned by us, SPOOLED marks it as a temp file to unlink as well.
+ */
+struct host_file
+{
+  char *path;
+  int spooled;
+};
+
+static struct host_file kernel_file;
+static struct host_file initrd_file;
+
+static void
+host_file_free (struct host_file *hf)
+{
+  if (!hf->path)
+    return;
+
+  if (hf->spooled)
+    grub_util_spool_unlink (hf->path);
+  grub_free (hf->path);
+  hf->path = NULL;
+  hf->spooled = 0;
+}
+
+/*
+ * Resolve GRUB_PATH into HF as a host path that kexec(8) can consume,
+ * using the file in place whenever possible:
+ *
+ * - if it already names a regular file in the host namespace, use it
+ *   as-is (previous behaviour: configs written for grub-emu may use
+ *   host paths);
+ * - if it can be opened through GRUB's file machinery:
+ *   - hostfs files are host files already, use them in place;
+ *   - if the underlying device is mounted on the host (e.g. the boot
+ *     partition at /boot), use the file in that mount in place;
+ *   - otherwise (memdisk, unmounted images, cryptodisks, ...) spool
+ *     the contents to a temporary host file.
+ *
+ * Opening through GRUB makes $root-relative paths and explicit device
+ * syntax like (hd0,msdos1)/vmlinuz resolve the same way as on real
+ * platforms, and lets verifiers see the file.  GRUB_FILE_TYPE_NO_DECOMPRESS
+ * keeps filters from transparently decompressing the image.  HF->PATH
+ * is always a single allocation owned by the caller; on error HF is
+ * left empty.
+ */
+static grub_err_t
+resolve_host_path (const char *grub_path, enum grub_file_type type,
+		   struct host_file *hf)
+{
+  grub_file_t file = NULL;
+  char *host;
+
+  hf->path = NULL;
+  hf->spooled = 0;
+
+  grub_errno = GRUB_ERR_NONE;
+
+  if (grub_util_is_regular (grub_path))
+    {
+      grub_dprintf ("linux", "kexec: %s: using host file in place\n",
+		    grub_path);
+      hf->path = grub_xasprintf ("%s", grub_path);
+    }
+  else
+    {
+      file = grub_file_open (grub_path, type | GRUB_FILE_TYPE_NO_DECOMPRESS);
+      if (!file)
+	return grub_errno;
+
+      host = (char *) grub_util_hostfs_path (file);
+      if (host)
+	{
+	  grub_dprintf ("linux", "kexec: %s: using hostfs file %s in place\n",
+			grub_path, host);
+	  hf->path = grub_xasprintf ("%s", host);
+	}
+      else
+	{
+	  host = grub_util_mounted_path (file, grub_path);
+	  if (host)
+	    {
+	      grub_dprintf ("linux",
+			    "kexec: %s: using mounted file %s in place\n",
+			    grub_path, host);
+	      hf->path = host;
+	    }
+	  else
+	    {
+	      host = grub_util_spool_file (file);
+	      if (host)
+		{
+		  grub_dprintf ("linux", "kexec: %s: spooled to %s\n",
+				grub_path, host);
+		  hf->path = host;
+		  hf->spooled = 1;
+		}
+	    }
+	}
+
+      grub_file_close (file);
+    }
+
+  if (!hf->path)
+    {
+      if (grub_errno == GRUB_ERR_NONE)
+	grub_error (GRUB_ERR_FILE_NOT_FOUND,
+		    N_("cannot find file `%s'"), grub_path);
+      return grub_errno;
+    }
+
+  return GRUB_ERR_NONE;
+}
+
+
 
 static grub_err_t
 grub_linux_boot (void)
 {
   grub_err_t rc = GRUB_ERR_NONE;
   char *initrd_param;
-  const char *kexec[] = {"kexec", "-la", kernel_path, boot_cmdline, NULL, NULL};
+  const char *kexec[] = {"kexec", "-la", kernel_file.path, boot_cmdline, NULL, NULL};
   const char *systemctl[] = {"systemctl", "kexec", NULL};
   int kexecute = grub_util_get_kexecute ();
 
-  if (initrd_path)
+  if (!kernel_file.path)
+    return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("no kernel loaded"));
+
+  if (initrd_file.path)
     {
-      initrd_param = grub_xasprintf ("--initrd=%s", initrd_path);
+      initrd_param = grub_xasprintf ("--initrd=%s", initrd_file.path);
       kexec[3] = initrd_param;
       kexec[4] = boot_cmdline;
     }
@@ -53,10 +172,17 @@ grub_linux_boot (void)
 
   grub_dprintf ("linux", "%serforming 'kexec -la %s %s %s'\n",
                 (kexecute) ? "P" : "Not p",
-                kernel_path, initrd_param, boot_cmdline);
+                kernel_file.path, initrd_param, boot_cmdline);
 
   if (kexecute)
     rc = grub_util_exec (kexec);
+
+  /*
+   * 'kexec -la' has consumed the spooled copy, if any, and the paths
+   * are not used past this point.
+   */
+  host_file_free (&kernel_file);
+  host_file_free (&initrd_file);
 
   grub_free (initrd_param);
 
@@ -102,6 +228,8 @@ grub_linux_unload (void)
   grub_dl_unref (my_mod);
   grub_free (boot_cmdline);
   boot_cmdline = NULL;
+  host_file_free (&kernel_file);
+  host_file_free (&initrd_file);
   return GRUB_ERR_NONE;
 }
 
@@ -109,21 +237,20 @@ static grub_err_t
 grub_cmd_linux (grub_command_t cmd __attribute__ ((unused)), int argc,
 		char *argv[])
 {
+  grub_err_t err;
   int i;
   char *tempstr;
-
-  /* Mark ourselves as in-use. */
-  grub_dl_ref (my_mod);
 
   if (argc == 0)
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
-  if (!grub_util_is_regular (argv[0]))
-    return grub_error (GRUB_ERR_FILE_NOT_FOUND,
-		       N_("cannot find kernel file %s"), argv[0]);
+  host_file_free (&kernel_file);
+  err = resolve_host_path (argv[0], GRUB_FILE_TYPE_LINUX_KERNEL, &kernel_file);
+  if (err != GRUB_ERR_NONE)
+    return err;
 
-  grub_free (kernel_path);
-  kernel_path = grub_xasprintf ("%s", argv[0]);
+  /* Mark ourselves as in-use: a kernel is loaded through us now. */
+  grub_dl_ref (my_mod);
 
   grub_free (boot_cmdline);
   boot_cmdline = NULL;
@@ -148,15 +275,15 @@ static grub_err_t
 grub_cmd_initrd (grub_command_t cmd __attribute__ ((unused)), int argc,
 		 char *argv[])
 {
+  grub_err_t err;
+
   if (argc == 0)
     return grub_error (GRUB_ERR_BAD_ARGUMENT, N_("filename expected"));
 
-  if (!grub_util_is_regular (argv[0]))
-    return grub_error (GRUB_ERR_FILE_NOT_FOUND,
-		       N_("Cannot find initrd file %s"), argv[0]);
-
-  grub_free (initrd_path);
-  initrd_path = grub_xasprintf ("%s", argv[0]);
+  host_file_free (&initrd_file);
+  err = resolve_host_path (argv[0], GRUB_FILE_TYPE_LINUX_INITRD, &initrd_file);
+  if (err != GRUB_ERR_NONE)
+    return err;
 
   /* We are done - mark ourselves as on longer in use. */
   grub_dl_unref (my_mod);
