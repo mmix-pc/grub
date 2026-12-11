@@ -1759,6 +1759,11 @@ module = {
 };
 
 module = {
+  name = hello_rust;
+  rust = hello_rust/lib.rs;
+};
+
+module = {
   name = gzio;
   common = io/gzio.c;
 };

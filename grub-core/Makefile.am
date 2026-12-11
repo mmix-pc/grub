@@ -66,6 +66,56 @@ rs_decoder.h: $(srcdir)/lib/reed_solomon.c
 
 CLEANFILES += grub_script.yy.c grub_script.yy.h
 
+# Rust support, see rust/README.  The rules are in conf/Makefile.rust.
+if COND_RUST
+RUST_BUILD_TARGET = $(RUST_TARGET)
+RUST_BUILD_FLAGS = $(RUST_TARGET_FLAGS)
+RUST_CFG = --cfg 'grub_cpu="$(target_cpu)"' --cfg 'grub_platform="$(platform)"'
+# Linked with the same flags as C modules.  The compiler flags
+# are needed as well: e.g. TARGET_LDFLAGS may contain -nopie, which clang only
+# accepts together with -Qunused-arguments from TARGET_CFLAGS.
+RUST_LINK_R = $(TARGET_CC) $(TARGET_CFLAGS) $(CFLAGS_MODULE) $(TARGET_LDFLAGS) $(LDFLAGS_MODULE)
+RUST_OBJCOPY = $(TARGET_OBJCOPY)
+RUST_OBJCOPY_FLAGS = $(RUST_TARGET_OBJCOPY_FLAGS)
+RUST_CHECK = $(RUST_TARGET_CHECK)
+if COND_RUST_ALLOW_PANIC
+RUST_PANIC_CHECK = :
+else
+RUST_PANIC_CHECK = $(SHELL) $(top_srcdir)/conf/rust-check-panic.sh $(TARGET_NM) $(TARGET_OBJDUMP)
+endif
+RUST_CRATE_FLAGS = $(RUST_TARGET_CRATE_FLAGS)
+# grub-emu has all modules built in and calls grub_<module>_init (), see
+# genemuinit.sh.
+if COND_emu
+RUST_LINK_BUILTIN = -Wl,-u,grub_rust_module_init_builtin -Wl,-u,grub_rust_module_fini_builtin
+else
+RUST_LINK_BUILTIN =
+endif
+include $(top_srcdir)/conf/Makefile.rust
+
+# rust-project.json describes the crates to rust-analyzer, for code completion
+# and navigation in editors.  The cfgs are those of the module build.
+rust-analyzer:
+	$(RUSTC_ENV) $(RUSTC) $(RUSTFLAGS_GRUB) --print cfg > rust-cfg.tmp
+	$(PYTHON) $(top_srcdir)/conf/gen-rust-project.py \
+	  --srcdir=$(abs_top_srcdir) --rust-src=$(RUST_LIB_SRC) \
+	  --target=$(RUST_BUILD_TARGET) --cfg-file=rust-cfg.tmp \
+	  $(RUST_CRATES) > $(top_builddir)/rust-project.json.tmp
+	rm -f rust-cfg.tmp
+	mv $(top_builddir)/rust-project.json.tmp $(top_builddir)/rust-project.json
+else
+rust-analyzer:
+	@echo "Rust support is not enabled, see rust/README." >&2; exit 1
+endif
+.PHONY: rust-analyzer
+EXTRA_DIST += rust/README rust/grub/abi.rs rust/grub/command.rs \
+	rust/grub/console.rs rust/grub/cstr.rs rust/grub/dl.rs rust/grub/err.rs \
+	rust/grub/ffi.rs rust/grub/lib.rs rust/grub/libc.rs rust/grub/mm.rs \
+	rust/grub/panic.rs rust/grub/section.rs rust/grub/text.rs \
+	rust/targets/mips-unknown-none-grub.json \
+	rust/targets/mipsel-unknown-none-grub.json \
+	rust/targets/sparc64-unknown-none-grub.json
+
 include $(srcdir)/Makefile.core.am
 
 KERNEL_HEADER_FILES += $(top_srcdir)/include/grub/cache.h

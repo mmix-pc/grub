@@ -18,6 +18,8 @@
 *.profraw
 *.pp
 *.pyc
+*.rust.markers
+*.rust.o.d
 *.trs
 *~
 .deps-core/
@@ -159,6 +161,7 @@ widthspec.bin
 /grub-core/lib/libtasn1-grub
 /grub-core/modinfo.sh
 /grub-core/rs_decoder.h
+/grub-core/rust-lib/
 /grub-core/sbat.csv
 /grub-core/symlist.c
 /grub-core/symlist.h
@@ -309,6 +312,10 @@ widthspec.bin
 /reiserfs_test
 /rmmod_test
 /romfs_test
+/rust-lib/
+/rust-project.json
+/rust_hello_test
+/rust_unit_test
 /serial_test
 /squashfs_test
 /stamp-h

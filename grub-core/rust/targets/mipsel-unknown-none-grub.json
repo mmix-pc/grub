@@ -1,0 +1,22 @@
+{
+  "arch": "mips",
+  "cpu": "mips2",
+  "data-layout": "e-m:m-p:32:32-i8:8:32-i16:16:32-i64:64-n32-S64",
+  "llvm-target": "mipsel-unknown-none",
+  "llvm-abiname": "o32",
+  "llvm-args": ["-mno-check-zero-division"],
+  "target-endian": "little",
+  "target-pointer-width": 32,
+  "max-atomic-width": 32,
+  "singlethread": true,
+  "features": "+mips2,+soft-float,+noabicalls",
+  "relocation-model": "static",
+  "panic-strategy": "abort",
+  "linker-flavor": "gnu-cc",
+  "metadata": {
+    "description": "MIPS GRUB modules: MIPS II, o32, soft-float",
+    "host_tools": false,
+    "std": false,
+    "tier": null
+  }
+}

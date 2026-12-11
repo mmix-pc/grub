@@ -1463,6 +1463,12 @@ script = {
 
 script = {
   testcase = nonnative;
+  name = rust_hello_test;
+  common = tests/rust_hello_test.in;
+};
+
+script = {
+  testcase = nonnative;
   name = tpm2_key_protector_test;
   common = tests/tpm2_key_protector_test.in;
 };
@@ -1471,6 +1477,27 @@ script = {
   testcase = native;
   name = mfa_key_protector_test;
   common = tests/mfa_key_protector_test.in;
+};
+
+library = {
+  name = libgrubrusttest.a;
+  rust = grub-core/hello_rust/lib.rs;
+};
+
+program = {
+  testcase = native;
+  name = rust_unit_test;
+  common = tests/rust_unit_test.c;
+  common = tests/lib/unit_test.c;
+  common = grub-core/kern/list.c;
+  common = grub-core/kern/misc.c;
+  common = grub-core/tests/lib/test.c;
+  ldadd = libgrubrusttest.a;
+  ldadd = libgrubmods.a;
+  ldadd = libgrubkern.a;
+  ldadd = libgrubgcry.a;
+  ldadd = grub-core/lib/gnulib/libgnu.a;
+  ldadd = '$(LIBDEVMAPPER) $(LIBZFS) $(LIBNVPAIR) $(LIBGEOM)';
 };
 
 program = {
