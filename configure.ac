@@ -125,6 +125,12 @@ case "$target_cpu" in
   riscv64*)	target_cpu=riscv64 ;;
 esac
 
+# MMIX uses an explicitly freestanding LLVM driver contract.
+if test "x$target_cpu" = xmmix; then
+  TARGET_CFLAGS="$TARGET_CFLAGS -ffreestanding"
+  TARGET_LDFLAGS="$TARGET_LDFLAGS -nostdlib -nostartfiles -nodefaultlibs"
+fi
+
 # Specify the platform (such as firmware).
 AC_ARG_WITH([platform],
             AS_HELP_STRING([--with-platform=PLATFORM],
@@ -149,6 +155,7 @@ if test "x$with_platform" = x; then
     loongarch64-*) platform=efi;;
     riscv32-*) platform=efi ;;
     riscv64-*) platform=efi ;;
+    mmix-*) platform=qemu_virt ;;
     *)
       AC_MSG_WARN([unsupported CPU: "$target_cpu" - only building utilities])
       platform=none
@@ -200,6 +207,7 @@ case "$target_cpu"-"$platform" in
   loongarch64-efi) ;;
   riscv32-efi) ;;
   riscv64-efi) ;;
+  mmix-qemu_virt) ;;
   *-emu) ;;
   *-none) ;;
   *) AC_MSG_ERROR([platform "$platform" is not supported for target CPU "$target_cpu"]) ;;
@@ -248,6 +256,7 @@ case "$platform" in
   xen_pvh)	machine_CPPFLAGS="$machine_CPPFLAGS -DGRUB_MACHINE_XEN_PVH=1" ;;
   ieee1275)	machine_CPPFLAGS="$machine_CPPFLAGS -DGRUB_MACHINE_IEEE1275=1" ;;
   uboot)	machine_CPPFLAGS="$machine_CPPFLAGS -DGRUB_MACHINE_UBOOT=1" ;;
+  qemu_virt)	machine_CPPFLAGS="$machine_CPPFLAGS -DGRUB_MACHINE_MMIX_QEMU_VIRT=1" ;;
   qemu)		machine_CPPFLAGS="$machine_CPPFLAGS -DGRUB_MACHINE_QEMU=1" ;;
   pc)		machine_CPPFLAGS="$machine_CPPFLAGS -DGRUB_MACHINE_PCBIOS=1" ;;
   emu)		machine_CPPFLAGS="$machine_CPPFLAGS -DGRUB_MACHINE_EMU=1" ;;
@@ -967,6 +976,10 @@ if test x"$platform" != xemu ; then
        CFLAGS="$TARGET_CFLAGS -march=rv64imac_zicsr_zifencei -mabi=lp64 -Werror"
        AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[]], [[]])],
 		         [grub_cv_target_cc_soft_float="-march=rv64imac_zicsr_zifencei -mabi=lp64"], [])
+    fi
+    # MMIX has no separate floating-point register bank to disable.
+    if test "x$target_cpu" = xmmix; then
+       grub_cv_target_cc_soft_float=""
     fi
     if test "x$target_cpu" = xia64; then
        CFLAGS="$TARGET_CFLAGS -mno-inline-float-divide -mno-inline-sqrt -Werror"
@@ -2432,6 +2445,8 @@ AC_SUBST(BUILD_LIBM)
 # Automake conditionals
 #
 
+AM_CONDITIONAL([COND_mmix], [test x$target_cpu = xmmix])
+AM_CONDITIONAL([COND_mmix_qemu_virt], [test x$target_cpu = xmmix -a x$platform = xqemu_virt])
 AM_CONDITIONAL([COND_real_platform], [test x$platform != xnone])
 AM_CONDITIONAL([COND_emu], [test x$platform = xemu])
 AM_CONDITIONAL([COND_arm], [test x$target_cpu = xarm ])

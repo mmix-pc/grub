@@ -48,6 +48,14 @@ kernel = {
   name = kernel;
 
   nostrip = emu;
+  mmix_qemu_virt_ldflags = '-Wl,-T,$(srcdir)/kern/mmix/qemu_virt/grub.ld';
+  mmix_qemu_virt_startup = kern/mmix/qemu_virt/startup.S;
+  mmix_qemu_virt = kern/mmix/qemu_virt/init.c;
+  mmix_qemu_virt = lib/fdt.c;
+  mmix_qemu_virt = disk/mmix/virtio.c;
+  mmix_qemu_virt = fs/ext2.c;
+  mmix_qemu_virt = fs/fshelp.c;
+  extra_dist = kern/mmix/qemu_virt/grub.ld;
 
   emu_ldflags              = '-Wl,-r';
   i386_efi_cflags          = '-fshort-wchar';
@@ -367,6 +375,9 @@ kernel = {
   riscv64 = kern/riscv/cache.c;
   riscv64 = kern/riscv/cache_flush.S;
   riscv64 = kern/riscv/dl.c;
+
+  mmix = kern/mmix/cache.c;
+  mmix = kern/mmix/dl.c;
 
   emu = disk/host.c;
   emu = kern/emu/cache_s.S;
@@ -952,6 +963,7 @@ module = {
 
 module = {
   name = halt;
+  mmix = lib/mmix/halt.c;
   nopc = commands/halt.c;
   i386_pc = commands/i386/pc/halt.c;
   i386_pc = commands/acpihalt.c;
@@ -973,6 +985,7 @@ module = {
 
 module = {
   name = reboot;
+  mmix = lib/mmix/reboot.c;
   i386 = lib/i386/reboot.c;
   i386 = lib/i386/reboot_trampoline.S;
   powerpc_ieee1275 = lib/ieee1275/reboot.c;
@@ -1489,6 +1502,7 @@ module = {
 
 module = {
   name = ext2;
+  enable = modular_bootfs;
   common = fs/ext2.c;
 };
 
@@ -1509,6 +1523,7 @@ module = {
 
 module = {
   name = fshelp;
+  enable = modular_bootfs;
   common = fs/fshelp.c;
 };
 
@@ -1778,6 +1793,7 @@ module = {
 
 module = {
   name = datetime;
+  mmix = lib/mmix/datetime.c;
   common = lib/datetime.c;
   cmos = lib/cmos_datetime.c;
   efi = lib/efi/datetime.c;
