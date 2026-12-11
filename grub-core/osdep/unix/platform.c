@@ -337,6 +337,145 @@ add_multiple_nvme_bootdevices (const char *install_device)
   return multipath_boot;
 }
 
+#define MAX_MPATH_DEVS 5
+
+static char *
+add_multiple_dm_multipath_bootdevices (const char *devname)
+{
+  char *devdir, *device, *tmp;
+  char *ret = NULL;
+  char *sysfs_path = NULL, *sysfs_uuid = NULL, *sysfs_slaves = NULL;
+  FILE *fp = NULL;
+  char dm_uuid[sizeof ("mpath-")];
+  DIR *dp = NULL;
+  struct dirent *de;
+  char **physical_paths = NULL;
+  int num_path = 0;
+  int num_found = 0;
+  int i;
+
+  devdir = xrealpath (devname);
+  tmp = strrchr (devdir, '/');
+  if (tmp != NULL)
+    tmp++;
+  else
+    tmp = devdir;
+  device = xstrdup (tmp);
+  *tmp = '\0';
+
+  if (device[0] != 'd' || device[1] != 'm' || device[2] != '-')
+    goto out;
+
+  sysfs_path = xasprintf ("%s%s", "/sys/block/", device);
+  sysfs_uuid = xasprintf ("%s/dm/uuid", sysfs_path);
+
+  fp = fopen(sysfs_uuid, "r");
+  if (fp == NULL)
+    goto out;
+
+  if (fread (dm_uuid, 1, sizeof (dm_uuid) - 1, fp) != sizeof (dm_uuid) - 1)
+    goto out;
+
+  dm_uuid[sizeof (dm_uuid) - 1] = '\0';
+
+  if (strcmp (dm_uuid, "mpath-") != 0)
+    goto out;
+
+  sysfs_slaves = xasprintf ("%s/slaves", sysfs_path);
+
+  dp = opendir (sysfs_slaves);
+
+  if (dp == NULL)
+    goto out;
+
+  /* Pilot run: count the usable block devices.  */
+  while ((de = readdir (dp)) != NULL)
+    {
+      char *p;
+      struct stat st;
+
+      if (strcmp (de->d_name, ".") == 0 || strcmp (de->d_name, "..") == 0)
+	continue;
+
+      p = xasprintf ("%s%s", devdir, de->d_name);
+      if (lstat (p, &st) == 0 && S_ISBLK (st.st_mode))
+	num_found++;
+      free (p);
+    }
+
+  if (num_found == 0)
+    goto out;
+
+  physical_paths = xcalloc (num_found, sizeof (physical_paths[0]));
+
+  rewinddir (dp);
+  while (num_path < num_found && (de = readdir (dp)) != NULL)
+    {
+      char *p;
+      struct stat st;
+
+      if (strcmp (de->d_name, ".") == 0 || strcmp (de->d_name, "..") == 0)
+	continue;
+
+      p = xasprintf ("%s%s", devdir, de->d_name);
+
+      if (lstat (p, &st) < 0 || ! S_ISBLK (st.st_mode))
+	{
+	  free (p);
+	  continue;
+	}
+      physical_paths[num_path++] = p;
+    }
+
+  if (num_path > 1)
+    qsort (physical_paths, num_path, sizeof (physical_paths[0]), grub_qsort_strcmp);
+
+  /* Truncate deterministically: keep the first MAX_MPATH_DEVS sorted paths.  */
+  if (num_path > MAX_MPATH_DEVS)
+    {
+      grub_util_warn (_("Only %d multipath devices are added to the bootlist"), MAX_MPATH_DEVS);
+      for (i = MAX_MPATH_DEVS; i < num_path; i++)
+	free (physical_paths[i]);
+      num_path = MAX_MPATH_DEVS;
+    }
+
+  for (ret = NULL, i = 0; i < num_path; i++)
+    {
+      char *p = get_ofpathname (physical_paths[i]);
+
+      if (p == NULL || *p == '\0')
+	{
+	  free (p);
+	  continue;
+	}
+
+      if (ret != NULL)
+	{
+	  char *t = ret;
+	  ret = xasprintf ("%s %s", ret, p);
+	  free (t);
+	  free (p);
+	}
+      else
+	ret = p;
+    }
+
+ out:
+  for (i = 0; i < num_path; i++)
+    free (physical_paths[i]);
+  free (physical_paths);
+  if (dp != NULL)
+    closedir (dp);
+  free (sysfs_slaves);
+  if (fp != NULL)
+    fclose (fp);
+  free (sysfs_uuid);
+  free (sysfs_path);
+  free (device);
+  free (devdir);
+  return ret;
+}
+
 void
 grub_install_register_ieee1275 (int is_prep, const char *install_device,
 				int partno, const char *relpath)
@@ -394,6 +533,15 @@ grub_install_register_ieee1275 (int is_prep, const char *install_device,
 	    grub_util_error (_("couldn't find IEEE1275 device path for %s.\nYou will have to set `boot-device' variable manually"),
 			    install_device);
         }
+      else
+	{
+	  char *mpath_devices = add_multiple_dm_multipath_bootdevices (install_device);
+	  if (mpath_devices != NULL)
+	    {
+	      free (boot_device);
+	      boot_device = mpath_devices;
+	    }
+	}
     }
 
   if (grub_util_exec ((const char * []){ "nvsetenv", "boot-device",
