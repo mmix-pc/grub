@@ -878,6 +878,7 @@ module = {
 
 module = {
   name = boot;
+  enable = mmix_qemu_virt;
   common = commands/boot.c;
   i386_pc = lib/i386/pc/biosnum.c;
   enable = x86;
@@ -1913,6 +1914,7 @@ module = {
 
 module = {
   name = linux;
+  mmix = loader/mmix/linux.c;
   x86 = loader/i386/linux.c;
   i386_xen_pvh = loader/i386/linux.c;
   xen = loader/i386/xen.c;
