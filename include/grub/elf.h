@@ -235,6 +235,26 @@ typedef struct
 #define EM_FIREPATH	78		/* Element 14 64-bit DSP Processor */
 #define EM_ZSP		79		/* LSI Logic 16-bit DSP Processor */
 #define EM_MMIX		80		/* Donald Knuth's educational 64-bit processor */
+
+/* MMIX ELF relocations used by freestanding LLVM objects. */
+#define R_MMIX_NONE 0
+#define R_MMIX_8 1
+#define R_MMIX_16 2
+#define R_MMIX_24 3
+#define R_MMIX_32 4
+#define R_MMIX_64 5
+#define R_MMIX_PC_8 6
+#define R_MMIX_PC_16 7
+#define R_MMIX_PC_24 8
+#define R_MMIX_PC_32 9
+#define R_MMIX_PC_64 10
+#define R_MMIX_GETA 13
+#define R_MMIX_CBRANCH 17
+#define R_MMIX_PUSHJ 22
+#define R_MMIX_JMP 26
+#define R_MMIX_ADDR19 30
+#define R_MMIX_ADDR27 31
+#define R_MMIX_PUSHJ_STUBBABLE 36
 #define EM_HUANY	81		/* Harvard University machine-independent object files */
 #define EM_PRISM	82		/* SiTera Prism */
 #define EM_AVR		83		/* Atmel AVR 8-bit microcontroller */

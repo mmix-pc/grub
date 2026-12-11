@@ -21,6 +21,8 @@
 #include "./arm64/setjmp.S"
 #elif defined(__loongarch_lp64)
 #include "./loongarch64/setjmp.S"
+#elif defined(__mmix__)
+#include "./mmix/setjmp.S"
 #elif defined(__riscv)
 #include "./riscv/setjmp.S"
 #else

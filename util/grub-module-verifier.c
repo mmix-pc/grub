@@ -7,6 +7,14 @@
 #include <grub/util/misc.h>
 
 struct grub_module_verifier_arch archs[] = {
+  { "mmix", 8, 1, EM_MMIX, GRUB_MODULE_VERIFY_SUPPORTS_RELA, (int[]){
+      R_MMIX_NONE, R_MMIX_64, R_MMIX_PC_64,
+      R_MMIX_GETA, R_MMIX_CBRANCH, R_MMIX_PUSHJ, R_MMIX_JMP, -1
+    }, (int[]){
+      R_MMIX_8, R_MMIX_16, R_MMIX_24, R_MMIX_32,
+      R_MMIX_PC_8, R_MMIX_PC_16, R_MMIX_PC_24, R_MMIX_PC_32,
+      R_MMIX_ADDR19, R_MMIX_ADDR27, R_MMIX_PUSHJ_STUBBABLE, -1
+    } },
   { "i386", 4, 0, EM_386, GRUB_MODULE_VERIFY_SUPPORTS_REL, (int[]){
       R_386_32,
       R_386_PC32,
