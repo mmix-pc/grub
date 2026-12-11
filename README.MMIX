@@ -1,0 +1,88 @@
+MMIX QEMU virt port (development)
+================================
+
+This port targets the MMIX QEMU virt machine and its bundled mmix-virt
+firmware. It does not implement a PC BIOS, UEFI or a disk boot sector.
+It is based on GRUB 2.14 (d38d6a1a9b79427848976f53d474392cd29c2a71).
+
+Boot contract
+-------------
+
+The firmware loads grub-core/kernel.exec as an MMIX ELF payload through
+fw_cfg opt/mmix/kernel. GRUB then reads /boot/grub/grub.cfg, its modules and
+Linux ELF images from a virtio block disk. Linux boot arguments come from
+the GRUB configuration. QEMU -kernel, -initrd and -append are not used.
+The firmware and GRUB core remain external boot artifacts.
+
+The initial root and prefix are (hd0) and (hd0)/boot/grub. Install the target
+modules and generated command.lst, fs.lst, crypto.lst, terminal.lst and
+moddep.lst under /boot/grub/mmix-qemu_virt/. For example:
+
+    set default=0
+    set timeout=3
+    menuentry 'Linux' {
+        linux /boot/vmlinux console=ttyS0,115200 root=/dev/vda rw rootwait
+    }
+
+The existing GRUB normal module implements menus, fallback and the command
+line. ext2/ext4, fshelp, the serial console and the block transport are built
+into the core so that normal.mod can be loaded from disk.
+
+Building
+--------
+
+Use the usual GRUB Git bootstrap dependencies and ./autogen.sh, then an
+out-of-tree configure with an MMIX-capable LLVM toolchain:
+
+    /path/to/grub/configure --target=mmix-unknown-elf \
+        --with-platform=qemu_virt --disable-nls --disable-grub-mkfont \
+        --disable-device-mapper --disable-libzfs --disable-efiemu \
+        TARGET_CC='/path/to/sdk/bin/clang --target=mmix-unknown-elf -fuse-ld=lld' \
+        TARGET_NM=/path/to/sdk/bin/llvm-nm \
+        TARGET_OBJCOPY=/path/to/sdk/bin/llvm-objcopy \
+        TARGET_STRIP=/path/to/sdk/bin/llvm-strip \
+        TARGET_RANLIB=/path/to/sdk/bin/llvm-ranlib TARGET_CFLAGS=-O2
+    make
+    make DESTDIR=/path/to/private/stage install
+
+kernel.exec is a complete ELF firmware payload, not a Linux kernel. There
+is not yet a grub-mkimage target or a grub-install backend for this platform.
+Staged installation alone does not create a bootable disk or firmware image.
+
+Example launch (all paths are supplied by the caller):
+
+    qemu-system-mmix -machine virt,graphics=off -m 512M -smp 1 \
+        -display none -serial stdio -monitor none \
+        -bios /path/to/mmix-virt.bin \
+        -fw_cfg name=opt/mmix/kernel,file=/path/to/grub-core/kernel.exec \
+        -drive if=none,id=disk,file=/path/to/private-rootfs.ext4,format=raw \
+        -device virtio-blk-device,drive=disk
+
+Implementation and limits
+-------------------------
+
+* Only one CPU is supported; multi-CPU firmware descriptions are rejected.
+* At least 512 MiB of RAM is the supported test configuration. The core is
+  linked at physical 256 MiB and has fixed private stacks and a 16 MiB heap.
+* The transport supports modern virtio-mmio block reads with polling and a
+  bounded completion timeout. Legacy transport and disk writes are unsupported.
+* Unpartitioned ext4 is tested. Filesystem compatibility follows GRUB's ext2
+  driver; other disk layouts are not part of the current acceptance results.
+* Linux must be a big-endian MMIX ELF64 executable with physical load segments
+  in [64 KiB, 256 MiB), the MMIX direct virtual mapping, and an aligned entry
+  in an executable segment. Segment bounds, overlap and file sizes are checked
+  before writes. The original firmware FDT is copied and bootargs replaced.
+* The firmware-provided register-stack description is required. UNSAVE seeds
+  the GRUB and Linux register stacks; rO and rS cannot be written with PUT.
+* Linux initrd loading and secondary CPU release are not implemented.
+* Module relocation supports the LLVM-produced MMIX code used by this port;
+  unsupported relocations and out-of-range short branches fail explicitly.
+* No guest installation/update workflow, secure boot or recovery publication
+  policy is supplied by this port. These require separate integration work.
+
+Source provenance
+-----------------
+
+The setjmp/longjmp assembly adapts LLVM libc's MMIX implementation. Its source
+notice and LICENSE.llvm preserve the Apache-2.0 WITH LLVM-exception terms;
+GRUB-specific changes are GPLv3+. Other new platform files use GPLv3+.
