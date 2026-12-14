@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Polling, read-only virtio 1.0 MMIO transport for QEMU MMIX virt. */
 #include <grub/disk.h>
+#include <grub/fdt.h>
 #include <grub/mm.h>
 #include <grub/misc.h>
 #include <grub/time.h>
@@ -199,6 +200,58 @@ grub_mmix_virtio_init (void)
     }
   grub_disk_dev_register (&driver);
 }
+/* Firmware disk boot identifies the transport, not a GRUB disk number.
+   Older fw_cfg handoffs have no bootpath and are unambiguous only with one disk. */
+char *
+grub_mmix_virtio_boot_disk (void)
+{
+  int chosen, soc, node;
+  grub_uint32_t len;
+  const char *path, *compatible;
+  const grub_uint64_t *reg;
+  grub_uint64_t base;
+  unsigned int i;
+
+  chosen = grub_fdt_find_subnode (grub_mmix_fdt, 0, "chosen");
+  path = chosen < 0 ? NULL : grub_fdt_get_prop (grub_mmix_fdt, chosen,
+                                              "bootpath", &len);
+  if (!path)
+    {
+      if (device_count != 1)
+        {
+          grub_error (GRUB_ERR_BAD_DEVICE,
+                      "firmware bootpath is required unless exactly one disk is present");
+          return NULL;
+        }
+      return grub_strdup ("hd0");
+    }
+
+  if (len < 7 || path[len - 1] != '\0' || grub_strlen (path) != len - 1 ||
+      grub_strncmp (path, "/soc/", 5) != 0 || grub_strchr (path + 5, '/'))
+    goto invalid;
+  soc = grub_fdt_find_subnode (grub_mmix_fdt, 0, "soc");
+  if (soc < 0)
+    goto invalid;
+  node = grub_fdt_find_subnode (grub_mmix_fdt, soc, path + 5);
+  if (node < 0)
+    goto invalid;
+  compatible = grub_fdt_get_prop (grub_mmix_fdt, node, "compatible", &len);
+  if (!compatible || len != sizeof ("virtio,mmio") ||
+      grub_memcmp (compatible, "virtio,mmio", len) != 0)
+    goto invalid;
+  reg = grub_fdt_get_prop (grub_mmix_fdt, node, "reg", &len);
+  if (!reg || len != 16)
+    goto invalid;
+  base = grub_be_to_cpu64 (grub_get_unaligned64 (reg));
+  for (i = 0; i < device_count; i++)
+    if (physical ((const void *) devices[i]->mmio) == base)
+      return grub_xasprintf ("hd%u", i);
+
+invalid:
+  grub_error (GRUB_ERR_BAD_DEVICE, "invalid or unavailable firmware boot disk");
+  return NULL;
+}
+
 void
 grub_mmix_virtio_fini (void)
 {

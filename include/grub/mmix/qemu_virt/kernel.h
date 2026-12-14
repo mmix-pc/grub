@@ -17,6 +17,7 @@
 #include <grub/types.h>
 #include <grub/symbol.h>
 extern void *EXPORT_VAR(grub_mmix_fdt);
+char *grub_mmix_virtio_boot_disk (void);
 void EXPORT_FUNC(grub_mmix_enter_linux) (grub_addr_t fdt, grub_addr_t entry)
   __attribute__ ((noreturn));
 #endif
