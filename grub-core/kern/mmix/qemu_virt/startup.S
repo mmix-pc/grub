@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Entry ABI supplied by the MMIX virt firmware: r0=CPU, r1=physical FDT.
-   rO/rS are read-only; a synthetic UNSAVE frame installs each register stack. */
+   rO/rS are read-only; CPU 0 uses UNSAVE to switch register stacks. */
 .section .text.entry,"ax",@progbits
 .global start
 .type start,@function
 start:
-        BNZ r0,.Lpark
+        PUT rK,0
+        BNZ r0,.Lsecondary
         GETA r255,%geta(grub_mmix_fdt)
         SETH r240,0x8000
         OR r241,r1,r240
@@ -22,6 +23,18 @@ start:
 .Lpark:
         SYNC 4
         JMPB .Lpark
+/* Firmware gives each CPU its own register stack. Do not call C, use the
+   primary's stack, or change r0 until Linux takes ownership of this CPU. */
+.Lsecondary:
+        GETA r240,%geta(linux_handoff)
+.Lwait_linux:
+        LDOU r241,r240,16
+        BZB r241,.Lwait_linux
+        SYNC 3
+        LDOU r1,r240,0
+        LDOU r248,r240,8
+        PUT rL,2
+        GO r255,r248,0
 .size start,.-start
 
 .text
@@ -31,6 +44,12 @@ grub_mmix_enter_linux:
         GETA r255,%geta(linux_handoff)
         STOU r231,r255,0
         STOU r232,r255,8
+        /* Publish the final FDT and entry only after the kernel is loaded and
+           GRUB has finished device teardown. Release all secondary CPUs. */
+        SYNC 3
+        SETL r240,1
+        STOU r240,r255,16
+        SYNC 3
         GETA r255,%geta(grub_mmix_loader_stack)
         LDOU r255,r255,0
         SETL r250,0
@@ -56,7 +75,7 @@ grub_mmix_enter_linux:
 .section .bss,"aw",@nobits
 .balign 8
 linux_handoff:
-        .skip 16
+        .skip 24
 .global grub_mmix_loader_stack
 grub_mmix_loader_stack:
         .skip 8

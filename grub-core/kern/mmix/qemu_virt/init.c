@@ -98,8 +98,8 @@ grub_machine_init (void)
       if (name && grub_strncmp (name, "cpu@", 4) == 0)
         cpu_count++;
     }
-  if (cpu_count != 1)
-    grub_fatal ("MMIX GRUB currently requires one CPU");
+  if (cpu_count == 0)
+    grub_fatal ("empty MMIX CPU topology");
   cpu0 = grub_fdt_find_subnode (grub_mmix_fdt, cpus, "cpu@0");
   reserved = grub_fdt_find_subnode (grub_mmix_fdt, 0, "reserved-memory");
   if (cpu0 < 0 || reserved < 0)

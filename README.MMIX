@@ -75,7 +75,11 @@ Example launch (all paths are supplied by the caller):
 Implementation and limits
 -------------------------
 
-* Only one CPU is supported; multi-CPU firmware descriptions are rejected.
+* GRUB runs only on CPU 0. Secondary CPUs wait without touching GRUB's
+  private stacks or heap, preserving their firmware register stacks and IDs.
+  After loading Linux and finishing device teardown, CPU 0 publishes the final
+  FDT and kernel entry and releases every CPU into the Linux entry point.
+  The guest kernel must support the configured CPU count.
 * At least 512 MiB of RAM is the supported test configuration. The core is
   linked at physical 256 MiB and has fixed private stacks and a 16 MiB heap.
 * The transport supports modern virtio-mmio block reads with polling and a
@@ -93,7 +97,7 @@ Implementation and limits
   before writes. The original firmware FDT is copied and bootargs replaced.
 * The firmware-provided register-stack description is required. UNSAVE seeds
   the GRUB and Linux register stacks; rO and rS cannot be written with PUT.
-* Linux initrd loading and secondary CPU release are not implemented.
+* Linux initrd loading is not implemented.
 * Module relocation supports the LLVM-produced MMIX code used by this port;
   unsupported relocations and out-of-range short branches fail explicitly.
 * No guest installation/update workflow, secure boot or recovery publication
@@ -111,7 +115,8 @@ GPT/FAT32 disk boot:
 The test uses disposable images and read-only guest backends. Host Python 3,
 E2fsprogs, Dosfstools, Mtools, Util-linux and dd are required. It covers
 partition ordering, firmware selection of either disk, missing/ambiguous menus,
-legacy handoffs and GPT recovery.
+legacy handoffs, GPT recovery and configuration execution with two and four
+CPUs while the secondary CPUs wait for a Linux handoff.
 
 Source provenance
 -----------------

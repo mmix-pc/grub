@@ -49,9 +49,9 @@ def disk(work, name, payloads):
     return output
 
 
-def launch(args, name, disks, expected, *, fw_cfg=False, failure=False):
+def launch(args, name, disks, expected, *, fw_cfg=False, failure=False, cpus=1):
     work, build = args.work, args.build
-    cmd = [str(args.qemu), '-M', 'virt,graphics=off', '-m', '512M', '-smp', '1',
+    cmd = [str(args.qemu), '-M', 'virt,graphics=off', '-m', '512M', '-smp', str(cpus),
            '-display', 'none', '-serial', 'stdio', '-monitor', 'none',
            '-bios', str(args.firmware)]
     for index, (image, priority) in enumerate(disks):
@@ -105,6 +105,9 @@ def main(args):
     ambiguous = disk(args.work, 'ambiguous', [(esp, 'U'), (good, 'L'), (good, 'L')])
     launch(args, 'root-first', [(first, 1)], 'BOOT_LOCATION_PASS')
     launch(args, 'esp-first', [(second, 1)], 'BOOT_LOCATION_PASS')
+    for cpus in (2, 4):
+        launch(args, f'esp-first-{cpus}-cpus', [(second, 1)],
+               'BOOT_LOCATION_PASS', cpus=cpus)
     # Select each transport in turn; one must map to hd1 rather than hd0.
     outputs = [launch(args, 'selected-second', [(distractor, 2), (second, 1)], 'BOOT_LOCATION_PASS'),
                launch(args, 'selected-first', [(second, 1), (distractor, 2)], 'BOOT_LOCATION_PASS')]
