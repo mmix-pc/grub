@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <grub/kernel.h>
+#include <grub/device.h>
 #include <grub/machine/kernel.h>
 #include <grub/memory.h>
 #include <grub/mm.h>
@@ -12,6 +13,7 @@
 void grub_mmix_virtio_init (void);
 void grub_mmix_virtio_fini (void);
 void grub_ext2_init (void);
+void grub_part_gpt_init (void);
 
 extern grub_uint64_t grub_mmix_loader_stack;
 void *grub_mmix_fdt;
@@ -120,6 +122,7 @@ grub_machine_init (void)
     grub_fatal ("invalid MMIX loader stack address");
   grub_mmix_virtio_init ();
   grub_ext2_init ();
+  grub_part_gpt_init ();
 }
 
 void
@@ -146,6 +149,18 @@ grub_machine_mmap_iterate (grub_memory_hook_t hook, void *data)
 void
 grub_machine_get_bootlocation (char **device, char **path)
 {
-  *device = grub_strdup ("hd0");
+  grub_device_t root = grub_device_open ("hd0,gpt1");
+
+  /* GPT images boot from partition one; retain whole-disk image support. */
+  if (root)
+    {
+      grub_device_close (root);
+      *device = grub_strdup ("hd0,gpt1");
+    }
+  else
+    {
+      grub_errno = GRUB_ERR_NONE;
+      *device = grub_strdup ("hd0");
+    }
   *path = grub_strdup ("/boot/grub");
 }

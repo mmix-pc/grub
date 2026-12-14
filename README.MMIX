@@ -14,7 +14,10 @@ Linux ELF images from a virtio block disk. Linux boot arguments come from
 the GRUB configuration. QEMU -kernel, -initrd and -append are not used.
 The firmware and GRUB core remain external boot artifacts.
 
-The initial root and prefix are (hd0) and (hd0)/boot/grub. Install the target
+The core includes GPT partition support before loading modules. The initial
+root is (hd0,gpt1) when the first GPT partition is present, with prefix
+(hd0,gpt1)/boot/grub. Legacy whole-device images retain (hd0) and
+(hd0)/boot/grub. Install the target
 modules and generated command.lst, fs.lst, crypto.lst, terminal.lst and
 moddep.lst under /boot/grub/mmix-qemu_virt/. For example:
 
@@ -66,7 +69,7 @@ Implementation and limits
   linked at physical 256 MiB and has fixed private stacks and a 16 MiB heap.
 * The transport supports modern virtio-mmio block reads with polling and a
   bounded completion timeout. Legacy transport and disk writes are unsupported.
-* Unpartitioned ext4 is tested. Filesystem compatibility follows GRUB's ext2
+* Single-partition GPT ext4 and unpartitioned ext4 are tested. Filesystem compatibility follows GRUB's ext2
   driver; other disk layouts are not part of the current acceptance results.
 * Linux must be a big-endian MMIX ELF64 executable with physical load segments
   in [64 KiB, 256 MiB), the MMIX direct virtual mapping, and an aligned entry

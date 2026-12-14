@@ -54,6 +54,7 @@ kernel = {
   mmix_qemu_virt = lib/fdt.c;
   mmix_qemu_virt = disk/mmix/virtio.c;
   mmix_qemu_virt = fs/ext2.c;
+  mmix_qemu_virt = partmap/gpt.c;
   mmix_qemu_virt = fs/fshelp.c;
   extra_dist = kern/mmix/qemu_virt/grub.ld;
 
