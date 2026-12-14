@@ -8,24 +8,35 @@ It is based on GRUB 2.14 (d38d6a1a9b79427848976f53d474392cd29c2a71).
 Boot contract
 -------------
 
-The firmware loads grub-core/kernel.exec as an MMIX ELF payload through
-fw_cfg opt/mmix/kernel. GRUB then reads /boot/grub/grub.cfg, its modules and
-Linux ELF images from a virtio block disk. Linux boot arguments come from
+The firmware can load grub-core/kernel.exec from /MMIX/GRUB/CORE.ELF in a
+FAT32 ESP, or through the legacy fw_cfg opt/mmix/kernel payload. GRUB then
+reads its configuration, modules and Linux ELF images from an ext2/ext4
+filesystem on the selected virtio block disk. Linux boot arguments come from
 the GRUB configuration. QEMU -kernel, -initrd and -append are not used.
-The firmware and GRUB core remain external boot artifacts.
 
-The core includes GPT partition support before loading modules. The initial
-root is (hd0,gpt1) when the first GPT partition is present, with prefix
-(hd0,gpt1)/boot/grub. Legacy whole-device images retain (hd0) and
-(hd0)/boot/grub. Install the target
-modules and generated command.lst, fs.lst, crypto.lst, terminal.lst and
-moddep.lst under /boot/grub/mmix-qemu_virt/. For example:
+For firmware disk boot, /chosen/bootpath identifies the selected VirtIO MMIO
+node in the FDT. GRUB maps its reg address to the initialized disk, independent
+of hd numbering. A missing bootpath is accepted only when exactly one usable
+block device exists, preserving old fw_cfg handoffs. An invalid or unavailable
+explicit bootpath is an error; it never triggers a search of other disks.
+
+The core includes GPT and ext2/ext4 support before loading modules. On the
+selected disk it requires exactly one readable, nonempty /boot/grub/grub.cfg.
+The containing partition supplies root and prefix; the ESP and root partition
+may appear in either order. Verified whole-device ext4 filesystems remain
+supported. Missing or multiple configurations stop startup rather than select
+an arbitrary filesystem. Install the matching target modules and generated
+command.lst, fs.lst, crypto.lst, terminal.lst and moddep.lst under
+/boot/grub/mmix-qemu_virt/. A partitioned Linux example is:
 
     set default=0
     set timeout=3
     menuentry 'Linux' {
-        linux /boot/vmlinux console=ttyS0,115200 root=/dev/vda rw rootwait
+        linux /boot/vmlinux console=ttyS0,115200 root=PARTUUID=<root-guid> rw rootwait gpt
     }
+
+Use root=/dev/vda for a legacy whole-device filesystem. The Linux root argument
+is separate from GRUB's discovery of its configuration filesystem.
 
 The existing GRUB normal module implements menus, fallback and the command
 line. ext2/ext4, fshelp, the serial console and the block transport are built
@@ -69,10 +80,10 @@ Implementation and limits
   linked at physical 256 MiB and has fixed private stacks and a 16 MiB heap.
 * The transport supports modern virtio-mmio block reads with polling and a
   bounded completion timeout. Legacy transport and disk writes are unsupported.
-* GPT ext4 roots in partition 1 and unpartitioned ext4 are supported. The
+* GPT ext4 roots and unpartitioned ext4 are supported. The
   common GPT reader validates header/table checksums and can use a valid backup
   when the primary is damaged. A recognized partitioned disk never falls back
-  to a whole-disk filesystem when its root partition cannot be opened.
+  to a whole-disk filesystem when its partition table cannot be read.
   Filesystem compatibility follows GRUB's ext2 driver. Linux recovery from a
   damaged primary GPT also requires its `gpt` command-line option; GRUB does
   not repair partition tables or add kernel recovery options automatically.
@@ -87,6 +98,20 @@ Implementation and limits
   unsupported relocations and out-of-range short branches fail explicitly.
 * No guest installation/update workflow, secure boot or recovery publication
   policy is supplied by this port. These require separate integration work.
+
+Boot-location regression tests
+------------------------------
+
+After building, run the MMIX QEMU integration test with firmware that supports
+GPT/FAT32 disk boot:
+
+    make check TESTS=mmix_boot_location_test \
+        QEMU_MMIX=/path/to/qemu-system-mmix MMIX_FIRMWARE=/path/to/mmix-virt.bin
+
+The test uses disposable images and read-only guest backends. Host Python 3,
+E2fsprogs, Dosfstools, Mtools, Util-linux and dd are required. It covers
+partition ordering, firmware selection of either disk, missing/ambiguous menus,
+legacy handoffs and GPT recovery.
 
 Source provenance
 -----------------
