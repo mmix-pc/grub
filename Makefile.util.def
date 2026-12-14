@@ -1152,6 +1152,13 @@ script = {
 
 script = {
   testcase = nonnative;
+  name = mmix_boot_location_test;
+  common = tests/mmix_boot_location_test.in;
+  extra_dist = tests/mmix-boot-location.py;
+};
+
+script = {
+  testcase = nonnative;
   name = partmap_test;
   common = tests/partmap_test.in;
 };

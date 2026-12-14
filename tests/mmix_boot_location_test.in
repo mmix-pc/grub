@@ -1,0 +1,17 @@
+#! @BUILD_SHEBANG@
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+build=$(cd "@builddir@" && pwd)
+. "$build/grub-core/modinfo.sh"
+if test "$grub_modinfo_target_cpu-$grub_modinfo_platform" != mmix-qemu_virt; then
+    exit 77
+fi
+for tool in python3 mkfs.ext4 mkfs.fat sfdisk mmd mcopy dd; do
+    command -v "$tool" >/dev/null 2>&1 || exit 77
+done
+qemu=$(command -v "${QEMU_MMIX:-qemu-system-mmix}") || exit 77
+test -f "${MMIX_FIRMWARE:-}" || exit 77
+work=$(mktemp -d "${TMPDIR:-/tmp}/grub-mmix-boot.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+python3 "@srcdir@/tests/mmix-boot-location.py" --build "$build" \
+    --qemu "$qemu" --firmware "$MMIX_FIRMWARE" --work "$work"
