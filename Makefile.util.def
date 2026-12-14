@@ -1144,6 +1144,13 @@ script = {
 };
 
 script = {
+  testcase = native;
+  name = gpt_recovery_test;
+  common = tests/gpt_recovery_test.in;
+  extra_dist = tests/gpt-recovery.py;
+};
+
+script = {
   testcase = nonnative;
   name = partmap_test;
   common = tests/partmap_test.in;

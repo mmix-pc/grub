@@ -47,6 +47,107 @@ static const grub_guid_t grub_gpt_partition_type_bios_boot = GRUB_GPT_PARTITION_
 
 static struct grub_partition_map grub_gpt_partition_map;
 
+/* Keep partition discovery independent of loadable crypto modules.  */
+static grub_uint32_t
+gpt_crc32 (grub_uint32_t crc, const void *data, grub_size_t size)
+{
+  const grub_uint8_t *p = data;
+  unsigned int bit;
+
+  while (size--)
+    {
+      crc ^= *p++;
+      for (bit = 0; bit < 8; bit++)
+        crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320U : 0);
+    }
+  return crc;
+}
+
+/* Validate a copy before exposing any of its partitions to callers.  LBAs
+   in GPT use its logical sector size; disk reads use GRUB's 512-byte units.  */
+static grub_err_t
+gpt_read_header (grub_disk_t disk, grub_disk_addr_t sector,
+                 unsigned int sector_log, struct grub_gpt_header *gpt)
+{
+  grub_uint64_t size = grub_disk_native_sectors (disk);
+  grub_uint64_t blocks = size >> sector_log;
+  grub_uint64_t table, bytes, table_blocks, first, last, other;
+  grub_uint32_t header_size, entry_size, count, crc;
+  grub_uint8_t *header;
+  grub_uint8_t buffer[GRUB_DISK_SECTOR_SIZE];
+
+  if (size != GRUB_DISK_SIZE_UNKNOWN && sector >= blocks)
+    goto invalid;
+  if (grub_disk_read (disk, sector << sector_log, 0, sizeof (*gpt), gpt))
+    return grub_errno;
+  if (grub_memcmp (gpt->magic, grub_gpt_magic, sizeof (grub_gpt_magic)) != 0)
+    goto invalid;
+
+  header_size = grub_le_to_cpu32 (gpt->headersize);
+  entry_size = grub_le_to_cpu32 (gpt->partentry_size);
+  count = grub_le_to_cpu32 (gpt->maxpart);
+  first = grub_le_to_cpu64 (gpt->start);
+  last = grub_le_to_cpu64 (gpt->end);
+  other = grub_le_to_cpu64 (gpt->backup);
+  table = grub_le_to_cpu64 (gpt->partitions);
+  if (grub_le_to_cpu32 (gpt->version) != 0x10000 || gpt->unused1 != 0 ||
+      header_size < sizeof (*gpt) ||
+      header_size > (GRUB_DISK_SECTOR_SIZE << sector_log) ||
+      grub_le_to_cpu64 (gpt->primary) != sector ||
+      other == sector || other == 0 || first < 2 || first > last ||
+      last >= (GRUB_DISK_SIZE_UNKNOWN >> sector_log) ||
+      (sector >= first && sector <= last) ||
+      (other >= first && other <= last) ||
+      entry_size < sizeof (struct grub_gpt_partentry) ||
+      (entry_size & (entry_size - 1)) != 0 || count == 0)
+    goto invalid;
+
+  bytes = (grub_uint64_t) count * entry_size;
+  table_blocks = ((bytes - 1) >> (GRUB_DISK_SECTOR_BITS + sector_log)) + 1;
+  if (table < 2 || table > (GRUB_DISK_SIZE_UNKNOWN >> sector_log) ||
+      table_blocks > (GRUB_DISK_SIZE_UNKNOWN >> sector_log) - table ||
+      (table <= last && table + table_blocks > first) ||
+      (table <= sector && table + table_blocks > sector) ||
+      (table <= other && table + table_blocks > other))
+    goto invalid;
+  if (size != GRUB_DISK_SIZE_UNKNOWN &&
+      (other >= blocks || last >= blocks || table >= blocks ||
+       table_blocks > blocks - table))
+    goto invalid;
+
+  header = grub_malloc (header_size);
+  if (!header)
+    return grub_errno;
+  if (grub_disk_read (disk, sector << sector_log, 0, header_size, header))
+    {
+      grub_free (header);
+      return grub_errno;
+    }
+  ((struct grub_gpt_header *) header)->crc32 = 0;
+  crc = gpt_crc32 (~0U, header, header_size) ^ ~0U;
+  grub_free (header);
+  if (crc != grub_le_to_cpu32 (gpt->crc32))
+    goto invalid;
+
+  table <<= sector_log;
+  crc = ~0U;
+  while (bytes)
+    {
+      grub_size_t chunk = bytes > sizeof (buffer) ? sizeof (buffer) : bytes;
+
+      if (grub_disk_read (disk, table++, 0, chunk, buffer))
+        return grub_errno;
+      crc = gpt_crc32 (crc, buffer, chunk);
+      bytes -= chunk;
+    }
+  if ((crc ^ ~0U) != grub_le_to_cpu32 (gpt->partentry_crc32))
+    goto invalid;
+  return GRUB_ERR_NONE;
+
+invalid:
+  return grub_error (GRUB_ERR_BAD_PART_TABLE, "invalid GPT header or partition table");
+}
+
 
 
 grub_err_t
@@ -54,13 +155,14 @@ grub_gpt_partition_map_iterate (grub_disk_t disk,
 				grub_partition_iterate_hook_t hook,
 				void *hook_data)
 {
-  struct grub_partition part;
+  struct grub_partition part = { 0 };
   struct grub_gpt_header gpt;
   struct grub_gpt_partentry entry;
   struct grub_msdos_partition_mbr mbr;
   grub_uint64_t entries;
   unsigned int i;
-  int last_offset = 0;
+  grub_uint64_t offset;
+  grub_uint64_t size = grub_disk_native_sectors (disk);
   int sector_log = 0;
 
   /* Read the protective MBR.  */
@@ -78,37 +180,56 @@ grub_gpt_partition_map_iterate (grub_disk_t disk,
   if (i == 4)
     return grub_error (GRUB_ERR_BAD_PART_TABLE, "no GPT partition map found");
 
-  /* Read the GPT header.  */
+  /* Try all supported logical sector sizes. An invalid primary must not
+     supply the address of its own backup: derive that from the disk size.  */
   for (sector_log = 0; sector_log < MAX_SECTOR_LOG; sector_log++)
     {
-      if (grub_disk_read (disk, 1 << sector_log, 0, sizeof (gpt), &gpt))
-	return grub_errno;
-
-      if (grub_memcmp (gpt.magic, grub_gpt_magic, sizeof (grub_gpt_magic)) == 0)
-	break;
+      grub_errno = GRUB_ERR_NONE;
+      if (gpt_read_header (disk, 1, sector_log, &gpt) == GRUB_ERR_NONE)
+        break;
+      if (grub_errno == GRUB_ERR_OUT_OF_MEMORY)
+        return grub_errno;
+      if (size != GRUB_DISK_SIZE_UNKNOWN && (size >> sector_log) > 2 &&
+          (size & ((1U << sector_log) - 1)) == 0)
+        {
+          grub_errno = GRUB_ERR_NONE;
+          if (gpt_read_header (disk, (size >> sector_log) - 1,
+                               sector_log, &gpt) == GRUB_ERR_NONE)
+            {
+              grub_dprintf ("gpt", "Using backup GPT header\n");
+              break;
+            }
+          if (grub_errno == GRUB_ERR_OUT_OF_MEMORY)
+            return grub_errno;
+        }
     }
   if (sector_log == MAX_SECTOR_LOG)
-    return grub_error (GRUB_ERR_BAD_PART_TABLE, "no valid GPT header");
-
-  grub_dprintf ("gpt", "Read a valid GPT header\n");
+    return grub_error (GRUB_ERR_BAD_PART_TABLE, "no valid GPT header or partition table");
 
   entries = grub_le_to_cpu64 (gpt.partitions) << sector_log;
   for (i = 0; i < grub_le_to_cpu32 (gpt.maxpart); i++)
     {
-      if (grub_disk_read (disk, entries, last_offset,
+      offset = (grub_uint64_t) i * grub_le_to_cpu32 (gpt.partentry_size);
+      if (grub_disk_read (disk, entries + (offset >> GRUB_DISK_SECTOR_BITS),
+                         offset & (GRUB_DISK_SECTOR_SIZE - 1),
 			  sizeof (entry), &entry))
 	return grub_errno;
 
       if (grub_memcmp (&grub_gpt_partition_type_empty, &entry.type,
 		       sizeof (grub_gpt_partition_type_empty)))
 	{
+          if (grub_le_to_cpu64 (entry.start) < grub_le_to_cpu64 (gpt.start) ||
+              grub_le_to_cpu64 (entry.end) > grub_le_to_cpu64 (gpt.end) ||
+              grub_le_to_cpu64 (entry.start) > grub_le_to_cpu64 (entry.end))
+            return grub_error (GRUB_ERR_BAD_PART_TABLE, "GPT partition outside usable range");
+
 	  /* Calculate the first block and the size of the partition.  */
 	  part.start = grub_le_to_cpu64 (entry.start) << sector_log;
 	  part.len = (grub_le_to_cpu64 (entry.end)
 		      - grub_le_to_cpu64 (entry.start) + 1)  << sector_log;
-	  part.offset = entries;
+	  part.offset = entries + (offset >> GRUB_DISK_SECTOR_BITS);
 	  part.number = i;
-	  part.index = last_offset;
+	  part.index = offset & (GRUB_DISK_SECTOR_SIZE - 1);
 	  part.partmap = &grub_gpt_partition_map;
 	  part.parent = disk->partition;
 
@@ -118,13 +239,6 @@ grub_gpt_partition_map_iterate (grub_disk_t disk,
 
 	  if (hook (disk, &part, hook_data))
 	    return grub_errno;
-	}
-
-      last_offset += grub_le_to_cpu32 (gpt.partentry_size);
-      if (last_offset == GRUB_DISK_SECTOR_SIZE)
-	{
-	  last_offset = 0;
-	  entries++;
 	}
     }
 
