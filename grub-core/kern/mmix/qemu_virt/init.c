@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include <grub/kernel.h>
 #include <grub/device.h>
+#include <grub/fs.h>
+#include <grub/msdos_partition.h>
 #include <grub/machine/kernel.h>
 #include <grub/memory.h>
 #include <grub/mm.h>
@@ -151,7 +153,7 @@ grub_machine_get_bootlocation (char **device, char **path)
 {
   grub_device_t root = grub_device_open ("hd0,gpt1");
 
-  /* GPT images boot from partition one; retain whole-disk image support. */
+  /* GPT images boot from partition one; retain verified whole-disk images. */
   if (root)
     {
       grub_device_close (root);
@@ -159,7 +161,24 @@ grub_machine_get_bootlocation (char **device, char **path)
     }
   else
     {
+      struct grub_msdos_partition_mbr mbr;
+      char reason[GRUB_MAX_ERRMSG];
+      unsigned int i;
+
+      grub_memcpy (reason, grub_errmsg, sizeof (reason));
       grub_errno = GRUB_ERR_NONE;
+      root = grub_device_open ("hd0");
+      if (!root || !root->disk ||
+          grub_disk_read (root->disk, 0, 0, sizeof (mbr), &mbr))
+        grub_fatal ("cannot read boot disk: %s", grub_errmsg);
+      for (i = 0; i < 4; i++)
+        if (mbr.entries[i].type == GRUB_PC_PARTITION_TYPE_GPT_DISK ||
+            (mbr.signature == grub_cpu_to_le16_compile_time (GRUB_PC_PARTITION_SIGNATURE) &&
+             mbr.entries[i].type != GRUB_PC_PARTITION_TYPE_NONE))
+          grub_fatal ("cannot open GPT root partition: %s", reason);
+      if (!grub_fs_probe (root))
+        grub_fatal ("no whole-disk boot filesystem: %s", grub_errmsg);
+      grub_device_close (root);
       *device = grub_strdup ("hd0");
     }
   *path = grub_strdup ("/boot/grub");

@@ -69,8 +69,13 @@ Implementation and limits
   linked at physical 256 MiB and has fixed private stacks and a 16 MiB heap.
 * The transport supports modern virtio-mmio block reads with polling and a
   bounded completion timeout. Legacy transport and disk writes are unsupported.
-* Single-partition GPT ext4 and unpartitioned ext4 are tested. Filesystem compatibility follows GRUB's ext2
-  driver; other disk layouts are not part of the current acceptance results.
+* GPT ext4 roots in partition 1 and unpartitioned ext4 are supported. The
+  common GPT reader validates header/table checksums and can use a valid backup
+  when the primary is damaged. A recognized partitioned disk never falls back
+  to a whole-disk filesystem when its root partition cannot be opened.
+  Filesystem compatibility follows GRUB's ext2 driver. Linux recovery from a
+  damaged primary GPT also requires its `gpt` command-line option; GRUB does
+  not repair partition tables or add kernel recovery options automatically.
 * Linux must be a big-endian MMIX ELF64 executable with physical load segments
   in [64 KiB, 256 MiB), the MMIX direct virtual mapping, and an aligned entry
   in an executable segment. Segment bounds, overlap and file sizes are checked
